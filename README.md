@@ -24,7 +24,7 @@ A lightweight Linux desktop radial controller inspired by **Windows 11 Wheel / M
 - **6 Built-in Tools:**
   1. **Volume** — System volume up/down + click to mute (`uinput` media keys with native GNOME OSD, or `wpctl`)
   2. **Scroll** — High-resolution vertical scrolling (`REL_WHEEL` + `REL_WHEEL_HI_RES`)
-  3. **Zoom** — `Ctrl + Scroll` (or `Ctrl + +/-`) + click to reset zoom (`Ctrl + 0`)
+  3. **Zoom** — Smooth two-finger touchpad pinch-to-zoom (`method = "pinch"`), `Ctrl + Scroll` (`"scroll"`), or `Ctrl + +/-` (`"keys"`), plus click to reset zoom (`Ctrl + 0`)
   4. **Undo** — `Ctrl + Z` (CCW) / `Ctrl + Shift + Z` (CW)
   5. **Brightness** — Screen brightness up/down (`uinput` brightness keys with native GNOME OSD, or GNOME SettingsDaemon D-Bus)
   6. **Custom** — Any configurable keyboard shortcut chord (`cw_keys`, `ccw_keys`, `click_keys`) plus optional **per-application profiles** (`[[app_profiles]]`)
@@ -155,16 +155,16 @@ click_keys = ["PLAYPAUSE"]
 
 ### Per-Application Profiles (requires GNOME Shell Extension)
 
-Uncomment or add `[[app_profiles]]` entries in `~/.config/linux-wheel/config.toml`:
+`app_match` checks **both** the window `WM_CLASS` and the active window/tab title — so web apps like **Figma** running inside Firefox or Chrome are detected automatically as you switch tabs!
 
 ```toml
 [[app_profiles]]
-app_match = "firefox"
-label = "Tabs"
-step_threshold = 300
-cw_keys = ["LEFTCTRL", "TAB"]
-ccw_keys = ["LEFTCTRL", "LEFTSHIFT", "TAB"]
-click_keys = ["LEFTCTRL", "W"]
+app_match = "figma"
+label = "Figma"
+step_threshold = 200
+cw_keys = ["RIGHTBRACE"]     # Bring Forward
+ccw_keys = ["LEFTBRACE"]     # Send Backward
+click_keys = ["LEFTSHIFT", "1"] # Zoom to Fit
 ```
 
 ### Using With Other Rotary Dials / Keyboards

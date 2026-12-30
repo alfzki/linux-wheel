@@ -1,14 +1,28 @@
 use crate::config::{AppProfile, ToolConfig, ToolKind};
 use evdev::uinput::{VirtualDevice, VirtualDeviceBuilder};
-use evdev::{AttributeSet, EventType, InputEvent, Key, RelativeAxisType};
+use evdev::{
+    AbsInfo, AbsoluteAxisType, AttributeSet, EventType, InputEvent, Key, PropType,
+    RelativeAxisType, UinputAbsSetup,
+};
 use std::io;
 use std::process::Command;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
+
+const TP_CENTER_X: i32 = 2000;
+const TP_CENTER_Y: i32 = 1400;
+const TP_MIN_SEP: i32 = 220;
+const TP_MAX_SEP: i32 = 1780;
+const PINCH_IDLE_RELEASE_MS: u64 = 280;
 
 pub struct ActionExecutor {
     kbd: VirtualDevice,
     mouse: VirtualDevice,
+    touchpad: VirtualDevice,
+    pinch_active: bool,
+    pinch_sep: i32,
+    pinch_tracking_id: i32,
+    last_pinch_at: Option<Instant>,
 }
 
 impl ActionExecutor {
@@ -41,10 +55,97 @@ impl ActionExecutor {
             .with_relative_axes(&rel_axes)?
             .build()?;
 
+        // Virtual multitouch touchpad (100mm x 70mm @ 40 units/mm) for native Wayland/libinput pinch-to-zoom gestures.
+        let mut tp_props = AttributeSet::<PropType>::new();
+        tp_props.insert(PropType::POINTER);
+        tp_props.insert(PropType::BUTTONPAD);
+
+        let mut tp_keys = AttributeSet::<Key>::new();
+        tp_keys.insert(Key::BTN_LEFT);
+        tp_keys.insert(Key::BTN_TOUCH);
+        tp_keys.insert(Key::BTN_TOOL_FINGER);
+        tp_keys.insert(Key::BTN_TOOL_DOUBLETAP);
+
+        let touchpad = VirtualDeviceBuilder::new()?
+            .name("linux-wheel-touchpad")
+            .with_properties(&tp_props)?
+            .with_keys(&tp_keys)?
+            .with_absolute_axis(&UinputAbsSetup::new(
+                AbsoluteAxisType::ABS_X,
+                AbsInfo::new(0, 0, 4000, 0, 0, 40),
+            ))?
+            .with_absolute_axis(&UinputAbsSetup::new(
+                AbsoluteAxisType::ABS_Y,
+                AbsInfo::new(0, 0, 2800, 0, 0, 40),
+            ))?
+            .with_absolute_axis(&UinputAbsSetup::new(
+                AbsoluteAxisType::ABS_MT_SLOT,
+                AbsInfo::new(0, 0, 1, 0, 0, 0),
+            ))?
+            .with_absolute_axis(&UinputAbsSetup::new(
+                AbsoluteAxisType::ABS_MT_TRACKING_ID,
+                AbsInfo::new(0, 0, 65535, 0, 0, 0),
+            ))?
+            .with_absolute_axis(&UinputAbsSetup::new(
+                AbsoluteAxisType::ABS_MT_POSITION_X,
+                AbsInfo::new(0, 0, 4000, 0, 0, 40),
+            ))?
+            .with_absolute_axis(&UinputAbsSetup::new(
+                AbsoluteAxisType::ABS_MT_POSITION_Y,
+                AbsInfo::new(0, 0, 2800, 0, 0, 40),
+            ))?
+            .build()?;
+
         // Give udev / Mutter a brief moment to attach to the new virtual devices.
         thread::sleep(Duration::from_millis(120));
 
-        Ok(Self { kbd, mouse })
+        Ok(Self {
+            kbd,
+            mouse,
+            touchpad,
+            pinch_active: false,
+            pinch_sep: 650,
+            pinch_tracking_id: 1,
+            last_pinch_at: None,
+        })
+    }
+
+    pub fn is_pinch_active(&self) -> bool {
+        self.pinch_active
+    }
+
+    pub fn tick(&mut self, now: Instant) {
+        if self.pinch_active {
+            if let Some(last) = self.last_pinch_at {
+                if now.duration_since(last) >= Duration::from_millis(PINCH_IDLE_RELEASE_MS) {
+                    self.end_pinch();
+                }
+            }
+        }
+    }
+
+    pub fn end_pinch(&mut self) {
+        if !self.pinch_active {
+            return;
+        }
+        let _ = self.touchpad.emit(&[
+            InputEvent::new(EventType::ABSOLUTE, AbsoluteAxisType::ABS_MT_SLOT.0, 0),
+            InputEvent::new(
+                EventType::ABSOLUTE,
+                AbsoluteAxisType::ABS_MT_TRACKING_ID.0,
+                -1,
+            ),
+            InputEvent::new(EventType::ABSOLUTE, AbsoluteAxisType::ABS_MT_SLOT.0, 1),
+            InputEvent::new(
+                EventType::ABSOLUTE,
+                AbsoluteAxisType::ABS_MT_TRACKING_ID.0,
+                -1,
+            ),
+            InputEvent::new(EventType::KEY, Key::BTN_TOUCH.code(), 0),
+            InputEvent::new(EventType::KEY, Key::BTN_TOOL_DOUBLETAP.code(), 0),
+        ]);
+        self.pinch_active = false;
+        self.last_pinch_at = None;
     }
 
     pub fn perform_rotate(
@@ -80,7 +181,10 @@ impl ActionExecutor {
             }
             ToolKind::Zoom => {
                 let method = tool.method.as_deref().unwrap_or("scroll");
-                if method == "keys" {
+                if method == "pinch" {
+                    self.pinch_zoom(dir_cw, tool.scroll_amount.max(1));
+                } else if method == "keys" {
+                    self.end_pinch();
                     let key = if dir_cw {
                         Key::KEY_EQUAL
                     } else {
@@ -88,6 +192,7 @@ impl ActionExecutor {
                     };
                     self.tap_chord(&[Key::KEY_LEFTCTRL, key]);
                 } else {
+                    self.end_pinch();
                     // Ctrl + Scroll: CW = zoom in (scroll up = +1), CCW = zoom out (scroll down = -1)
                     let amount = tool.scroll_amount.max(1);
                     let delta = if dir_cw { amount } else { -amount };
@@ -153,6 +258,7 @@ impl ActionExecutor {
     }
 
     pub fn perform_click(&mut self, tool: &ToolConfig, app_profile: Option<&AppProfile>) {
+        self.end_pinch();
         // Explicit click override takes precedence
         if tool.kind == ToolKind::Custom {
             let names = app_profile
@@ -219,6 +325,115 @@ impl ActionExecutor {
         let _ = self
             .kbd
             .emit(&[InputEvent::new(EventType::KEY, Key::KEY_LEFTCTRL.code(), 0)]);
+    }
+
+    fn pinch_zoom(&mut self, zoom_in: bool, strength: i32) {
+        let step = (strength * 100).clamp(60, 350);
+        let delta = if zoom_in { step } else { -step };
+
+        // If already pinching and next step would hit touchpad bounds, lift & re-center seamlessly.
+        if self.pinch_active {
+            let next = self.pinch_sep + delta;
+            if !(TP_MIN_SEP..=TP_MAX_SEP).contains(&next) {
+                self.end_pinch();
+                thread::sleep(Duration::from_millis(16));
+            }
+        }
+
+        if !self.pinch_active {
+            let initial_sep = if zoom_in { 650 } else { 1300 };
+            self.begin_pinch(initial_sep);
+            // Cross libinput's initial pinch gesture threshold (~2.5mm) smoothly on the first dial tick.
+            let prime_delta = if zoom_in { step + 90 } else { -(step + 90) };
+            self.move_pinch_smooth(prime_delta, 4, 6);
+        } else {
+            self.move_pinch_smooth(delta, 3, 4);
+        }
+        self.last_pinch_at = Some(Instant::now());
+    }
+
+    fn begin_pinch(&mut self, initial_sep: i32) {
+        self.pinch_sep = initial_sep.clamp(TP_MIN_SEP, TP_MAX_SEP);
+        let id0 = self.pinch_tracking_id;
+        let id1 = self.pinch_tracking_id + 1;
+        self.pinch_tracking_id = if self.pinch_tracking_id >= 60000 {
+            1
+        } else {
+            self.pinch_tracking_id + 2
+        };
+
+        let x0 = TP_CENTER_X - self.pinch_sep;
+        let x1 = TP_CENTER_X + self.pinch_sep;
+
+        let _ = self.touchpad.emit(&[
+            InputEvent::new(EventType::ABSOLUTE, AbsoluteAxisType::ABS_MT_SLOT.0, 0),
+            InputEvent::new(
+                EventType::ABSOLUTE,
+                AbsoluteAxisType::ABS_MT_TRACKING_ID.0,
+                id0,
+            ),
+            InputEvent::new(
+                EventType::ABSOLUTE,
+                AbsoluteAxisType::ABS_MT_POSITION_X.0,
+                x0,
+            ),
+            InputEvent::new(
+                EventType::ABSOLUTE,
+                AbsoluteAxisType::ABS_MT_POSITION_Y.0,
+                TP_CENTER_Y,
+            ),
+            InputEvent::new(EventType::ABSOLUTE, AbsoluteAxisType::ABS_MT_SLOT.0, 1),
+            InputEvent::new(
+                EventType::ABSOLUTE,
+                AbsoluteAxisType::ABS_MT_TRACKING_ID.0,
+                id1,
+            ),
+            InputEvent::new(
+                EventType::ABSOLUTE,
+                AbsoluteAxisType::ABS_MT_POSITION_X.0,
+                x1,
+            ),
+            InputEvent::new(
+                EventType::ABSOLUTE,
+                AbsoluteAxisType::ABS_MT_POSITION_Y.0,
+                TP_CENTER_Y,
+            ),
+            InputEvent::new(EventType::ABSOLUTE, AbsoluteAxisType::ABS_X.0, x0),
+            InputEvent::new(EventType::ABSOLUTE, AbsoluteAxisType::ABS_Y.0, TP_CENTER_Y),
+            InputEvent::new(EventType::KEY, Key::BTN_TOUCH.code(), 1),
+            InputEvent::new(EventType::KEY, Key::BTN_TOOL_DOUBLETAP.code(), 1),
+        ]);
+        self.pinch_active = true;
+        thread::sleep(Duration::from_millis(12));
+    }
+
+    fn move_pinch_smooth(&mut self, total_delta: i32, substeps: i32, delay_ms: u64) {
+        let start = self.pinch_sep;
+        let target = (start + total_delta).clamp(TP_MIN_SEP, TP_MAX_SEP);
+        let steps = substeps.max(1);
+
+        for i in 1..=steps {
+            let sep = start + ((target - start) * i) / steps;
+            let x0 = TP_CENTER_X - sep;
+            let x1 = TP_CENTER_X + sep;
+            let _ = self.touchpad.emit(&[
+                InputEvent::new(EventType::ABSOLUTE, AbsoluteAxisType::ABS_MT_SLOT.0, 0),
+                InputEvent::new(
+                    EventType::ABSOLUTE,
+                    AbsoluteAxisType::ABS_MT_POSITION_X.0,
+                    x0,
+                ),
+                InputEvent::new(EventType::ABSOLUTE, AbsoluteAxisType::ABS_MT_SLOT.0, 1),
+                InputEvent::new(
+                    EventType::ABSOLUTE,
+                    AbsoluteAxisType::ABS_MT_POSITION_X.0,
+                    x1,
+                ),
+                InputEvent::new(EventType::ABSOLUTE, AbsoluteAxisType::ABS_X.0, x0),
+            ]);
+            self.pinch_sep = sep;
+            thread::sleep(Duration::from_millis(delay_ms));
+        }
     }
 
     fn tap_chord(&mut self, keys: &[Key]) {

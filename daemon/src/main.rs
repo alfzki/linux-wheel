@@ -129,7 +129,11 @@ fn main() {
                 &ipc_server,
             );
 
-            let timeout_ms: libc::c_int = if sm.needs_fast_tick() { 10 } else { 150 };
+            let timeout_ms: libc::c_int = if sm.needs_fast_tick() || executor.is_pinch_active() {
+                10
+            } else {
+                150
+            };
             let mut pfd = libc::pollfd {
                 fd,
                 events: libc::POLLIN,
@@ -161,6 +165,7 @@ fn main() {
                                 match ev.kind() {
                                     InputEventKind::Key(Key::BTN_0) => {
                                         if ev.value() == 1 {
+                                            executor.end_pinch();
                                             all_effects.extend(sm.on_button_down(now));
                                         } else if ev.value() == 0 {
                                             all_effects.extend(sm.on_button_up(now));
@@ -184,7 +189,10 @@ fn main() {
 
             let tick_effects = sm.tick(now);
             apply_effects(tick_effects, &sm, &mut executor, &ipc_server);
+            executor.tick(now);
         }
+
+        executor.end_pinch();
 
         if sm.config.device.grab_device {
             let _ = found.device.ungrab();
@@ -198,8 +206,8 @@ fn drain_incoming_ui(ipc_server: &IpcServer, sm: &mut WheelStateMachine) {
     let mut changed = false;
     while let Ok(msg) = ipc_server.incoming_rx.try_recv() {
         match msg {
-            IncomingUiMessage::ActiveApp { wm_class, .. } => {
-                if sm.set_active_app(wm_class) {
+            IncomingUiMessage::ActiveApp { wm_class, title } => {
+                if sm.set_active_app(wm_class, title) {
                     changed = true;
                 }
             }

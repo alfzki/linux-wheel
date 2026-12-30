@@ -32,7 +32,6 @@ pub struct UiStateMessage {
 pub enum IncomingUiMessage {
     ActiveApp {
         wm_class: String,
-        #[allow(dead_code)]
         #[serde(default)]
         title: String,
     },

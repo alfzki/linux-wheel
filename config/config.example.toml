@@ -79,7 +79,10 @@ label = "Zoom"
 icon = "zoom"
 kind = "zoom"
 step_threshold = 200
-# "scroll" (Ctrl + Scroll, works across browsers/Figma/PDFs) or "keys" (Ctrl + +/-)
+# Zoom method:
+# - "pinch"  : Smooth two-finger touchpad pinch-to-zoom (optical/viewport zoom via virtual touchpad)
+# - "scroll" : Ctrl + Scroll (cursor-centered zoom; percentage zoom in browsers, canvas zoom in Figma/GIMP)
+# - "keys"   : Ctrl + '=' / Ctrl + '-' (best for terminals & editors that ignore Ctrl + Scroll)
 method = "scroll"
 scroll_amount = 1
 
@@ -114,7 +117,18 @@ click_keys = ["PLAYPAUSE"]
 
 # ==============================================================================
 # Optional: Per-Application Custom Tool Profiles (requires GNOME Shell Extension)
+# app_match matches either the window WM_CLASS OR the active window/tab title
+# (so web apps like Figma inside Firefox/Chrome are detected automatically!).
 # ==============================================================================
+
+# [[app_profiles]]
+# app_match = "figma"
+# label = "Figma"
+# step_threshold = 200
+# # CW = Bring Forward (]), CCW = Send Backward ([), Click = Zoom to Fit (Shift+1)
+# cw_keys = ["RIGHTBRACE"]
+# ccw_keys = ["LEFTBRACE"]
+# click_keys = ["LEFTSHIFT", "1"]
 
 # [[app_profiles]]
 # app_match = "firefox"

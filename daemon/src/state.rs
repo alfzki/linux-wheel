@@ -42,6 +42,7 @@ pub struct WheelStateMachine {
     pub highlighted_index: usize,
     pub tool_accum: i32,
     pub active_app: String,
+    pub active_title: String,
 }
 
 impl WheelStateMachine {
@@ -55,6 +56,7 @@ impl WheelStateMachine {
             highlighted_index: idx,
             tool_accum: 0,
             active_app: String::new(),
+            active_title: String::new(),
         }
     }
 
@@ -70,21 +72,26 @@ impl WheelStateMachine {
     }
 
     pub fn matching_app_profile(&self) -> Option<&AppProfile> {
-        if self.active_app.is_empty() {
+        if self.active_app.is_empty() && self.active_title.is_empty() {
             return None;
         }
         let app_lc = self.active_app.to_lowercase();
-        self.config
-            .app_profiles
-            .iter()
-            .find(|p| !p.app_match.is_empty() && app_lc.contains(&p.app_match.to_lowercase()))
+        let title_lc = self.active_title.to_lowercase();
+        self.config.app_profiles.iter().find(|p| {
+            if p.app_match.is_empty() {
+                return false;
+            }
+            let needle = p.app_match.to_lowercase();
+            app_lc.contains(&needle) || title_lc.contains(&needle)
+        })
     }
 
-    pub fn set_active_app(&mut self, wm_class: String) -> bool {
-        if self.active_app == wm_class {
+    pub fn set_active_app(&mut self, wm_class: String, title: String) -> bool {
+        if self.active_app == wm_class && self.active_title == title {
             return false;
         }
         self.active_app = wm_class;
+        self.active_title = title;
         true
     }
 
@@ -496,5 +503,29 @@ mod tests {
         // 2nd click up -> ignored cleanly
         assert!(sm.on_button_up(t0 + Duration::from_millis(460)).is_empty());
         assert!(!sm.is_wheel_visible());
+    }
+
+    #[test]
+    fn app_profile_matches_browser_tab_title_for_web_apps() {
+        let mut cfg = Config::default();
+        cfg.app_profiles.push(AppProfile {
+            app_match: "figma".into(),
+            label: Some("Figma".into()),
+            step_threshold: Some(200),
+            cw_keys: vec!["RIGHTBRACE".into()],
+            ccw_keys: vec!["LEFTBRACE".into()],
+            click_keys: vec!["LEFTSHIFT".into(), "1".into()],
+        });
+        let mut sm = WheelStateMachine::new(cfg, 0);
+        sm.set_active_app(
+            "firefox".into(),
+            "Design System – Figma — Mozilla Firefox".into(),
+        );
+        let prof = sm.matching_app_profile().expect("should match Figma tab");
+        assert_eq!(prof.label.as_deref(), Some("Figma"));
+
+        // Switching to another tab clears the Figma profile
+        sm.set_active_app("firefox".into(), "GitHub — Mozilla Firefox".into());
+        assert!(sm.matching_app_profile().is_none());
     }
 }

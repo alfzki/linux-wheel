@@ -24,7 +24,7 @@ Aplikasi desktop ringan untuk Linux yang meniru fitur **Windows 11 Wheel / Micro
 - **6 Tool Bawaan:**
   1. **Volume** — Volume naik/turun + klik untuk Mute (`uinput` media key dengan OSD GNOME bawaan, atau `wpctl`)
   2. **Scroll** — Gulir vertikal presisi tinggi (`REL_WHEEL` + `REL_WHEEL_HI_RES`)
-  3. **Zoom** — `Ctrl + Scroll` (atau `Ctrl + +/-`) + klik untuk reset zoom (`Ctrl + 0`)
+  3. **Zoom** — Zoom halus ala cubit 2 jari touchpad (`method = "pinch"`), `Ctrl + Scroll` (`"scroll"`), atau `Ctrl + +/-` (`"keys"`), plus klik untuk reset zoom (`Ctrl + 0`)
   4. **Undo** — `Ctrl + Z` (kiri) / `Ctrl + Shift + Z` (kanan)
   5. **Brightness** — Kecerahan layar naik/turun (`uinput` tombol brightness dengan OSD GNOME bawaan, atau D-Bus GNOME Power)
   6. **Custom** — Kombinasi shortcut bebas (`cw_keys`, `ccw_keys`, `click_keys`) plus dukungan opsional **profil khusus per aplikasi** (`[[app_profiles]]`)
@@ -155,16 +155,16 @@ click_keys = ["PLAYPAUSE"]
 
 ### Profil Khusus per Aplikasi (memerlukan GNOME Shell Extension)
 
-Tambahkan blok `[[app_profiles]]` di `~/.config/linux-wheel/config.toml`:
+`app_match` mencocokkan **nama aplikasi (`WM_CLASS`) maupun judul tab/jendela aktif** — jadi web app seperti **Figma** di dalam tab Firefox/Chrome pun bisa terdeteksi otomatis saat kamu berpindah tab!
 
 ```toml
 [[app_profiles]]
-app_match = "firefox"
-label = "Tabs"
-step_threshold = 300
-cw_keys = ["LEFTCTRL", "TAB"]
-ccw_keys = ["LEFTCTRL", "LEFTSHIFT", "TAB"]
-click_keys = ["LEFTCTRL", "W"]
+app_match = "figma"
+label = "Figma"
+step_threshold = 200
+cw_keys = ["RIGHTBRACE"]        # Bring Forward
+ccw_keys = ["LEFTBRACE"]        # Send Backward
+click_keys = ["LEFTSHIFT", "1"] # Zoom to Fit
 ```
 
 ---

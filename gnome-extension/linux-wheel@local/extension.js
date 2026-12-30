@@ -12,10 +12,14 @@ export default class LinuxWheelExtension extends Extension {
         this._outputStream = null;
         this._reconnectSourceId = 0;
         this._destroyed = false;
+        this._trackedWindow = null;
+        this._titleSignalId = 0;
 
         this._focusSignalId = global.display.connect('notify::focus-window', () => {
+            this._trackFocusWindow();
             this._sendActiveApp();
         });
+        this._trackFocusWindow();
 
         this._connectToDaemon();
     }
@@ -23,6 +27,7 @@ export default class LinuxWheelExtension extends Extension {
     disable() {
         this._destroyed = true;
 
+        this._untrackFocusWindow();
         if (this._focusSignalId) {
             global.display.disconnect(this._focusSignalId);
             this._focusSignalId = 0;
@@ -156,6 +161,30 @@ export default class LinuxWheelExtension extends Extension {
         } catch (_e) {
             // ignore malformed JSON
         }
+    }
+
+    _trackFocusWindow() {
+        this._untrackFocusWindow();
+        const win = global.display.focus_window;
+        if (!win) {
+            return;
+        }
+        this._trackedWindow = win;
+        this._titleSignalId = win.connect('notify::title', () => {
+            this._sendActiveApp();
+        });
+    }
+
+    _untrackFocusWindow() {
+        if (this._trackedWindow && this._titleSignalId) {
+            try {
+                this._trackedWindow.disconnect(this._titleSignalId);
+            } catch (_e) {
+                // window may already be disposed
+            }
+        }
+        this._trackedWindow = null;
+        this._titleSignalId = 0;
     }
 
     _sendActiveApp() {

@@ -4,6 +4,15 @@ All notable changes to **Linux Wheel** are documented in this file.
 
 The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Native Wayland **two-finger touchpad pinch-to-zoom** (`method = "pinch"` for the Zoom tool) via a virtual multitouch `/dev/uinput` touchpad (`linux-wheel-touchpad`) with continuous smooth pinch sessions and automatic finger release.
+- Active window & browser tab **title matching** for `[[app_profiles]]` (`notify::title` tracking in the GNOME Shell Extension), enabling automatic detection of web apps such as **Figma** inside Firefox/Chrome.
+
+### Changed
+- Reduced default `hold_threshold_ms` from `280 ms` to `180 ms`, tightened fast poll tick to `10 ms`, and sped up GNOME overlay fade animations (`70 ms`).
+
 ## [0.1.0] - 2026-12-30
 
 ### Added
