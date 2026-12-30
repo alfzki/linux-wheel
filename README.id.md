@@ -4,6 +4,12 @@
 
 Aplikasi desktop ringan untuk Linux yang meniru fitur **Windows 11 Wheel / Microsoft Surface Dial** — dirancang untuk **GNOME Wayland** dan knob keyboard seperti **Dareu Flex 75** (`Fn + Knob`), serta perangkat *rotary dial* Linux lainnya yang mengirim event `BTN_0` dan `REL_DIAL`.
 
+| Tampilan Roda Melingkar | Demo Penggunaan (GNOME Wayland) |
+| :---: | :---: |
+| ![Tampilan Linux Wheel](assets/screenshot.png) | ![Demo penggunaan Linux Wheel](assets/demo.gif) |
+
+*Berpindah tool pada roda melingkar dan mengatur Brightness serta Volume dengan OSD bawaan GNOME.*
+
 ---
 
 ## Fitur Utama

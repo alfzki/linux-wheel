@@ -4,6 +4,12 @@
 
 A lightweight Linux desktop radial controller inspired by **Windows 11 Wheel / Microsoft Surface Dial** — built for **GNOME Wayland** and rotary keyboard knobs such as the **Dareu Flex 75** (`Fn + Knob`), as well as any Linux `evdev` dial exposing `BTN_0` and `REL_DIAL`.
 
+| Radial Overlay | Live Demo (GNOME Wayland) |
+| :---: | :---: |
+| ![Linux Wheel radial overlay](assets/screenshot.png) | ![Linux Wheel live demo](assets/demo.gif) |
+
+*Switching tools on the radial wheel and adjusting Brightness & Volume with native GNOME OSD.*
+
 ---
 
 ## Features
@@ -198,6 +204,7 @@ chmod +x uninstall.sh
 
 ```text
 linux-wheel/
+├── assets/                             # README screenshot and demo GIF
 ├── daemon/                             # Rust backend (evdev, uinput, state machine, IPC)
 ├── gnome-extension/linux-wheel@local/  # Native GNOME Shell 45–51 radial wheel overlay
 ├── ui-preview/wheel-preview.js         # Standalone GTK4/GJS preview overlay
