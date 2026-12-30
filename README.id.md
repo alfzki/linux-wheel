@@ -21,13 +21,14 @@ Aplikasi desktop ringan untuk Linux yang meniru fitur **Windows 11 Wheel / Micro
     - Klik singkat saat roda tertutup menjalankan aksi klik tool aktif (misal: Mute di Volume, Reset Zoom `Ctrl+0` di Zoom, Undo di Undo, Play/Pause di Custom).
   - **Mode 2 (`click` — Sekali Tekan Buka / Sekali Tekan Pilih):**
     - Tekan knob sekali untuk langsung membuka roda (tanpa perlu ditahan) → putar untuk memilih menu → tekan knob sekali lagi untuk konfirmasi & menutup roda.
-- **6 Tool Bawaan:**
-  1. **Volume** — Volume naik/turun + klik untuk Mute (`uinput` media key dengan OSD GNOME bawaan, atau `wpctl`)
-  2. **Scroll** — Gulir vertikal presisi tinggi (`REL_WHEEL` + `REL_WHEEL_HI_RES`)
-  3. **Zoom** — Zoom halus ala cubit 2 jari touchpad (`method = "pinch"`), `Ctrl + Scroll` (`"scroll"`), atau `Ctrl + +/-` (`"keys"`), plus klik untuk reset zoom (`Ctrl + 0`)
-  4. **Undo** — `Ctrl + Z` (kiri) / `Ctrl + Shift + Z` (kanan)
-  5. **Brightness** — Kecerahan layar naik/turun (`uinput` tombol brightness dengan OSD GNOME bawaan, atau D-Bus GNOME Power)
-  6. **Custom** — Kombinasi shortcut bebas (`cw_keys`, `ccw_keys`, `click_keys`) plus dukungan opsional **profil khusus per aplikasi** (`[[app_profiles]]`)
+- **Kustomisasi Penuh ke-6 Slot Tool (Gaya Windows 11 Wheel):**
+  Atur, tukar urutan, atau ganti **keenam slot** dengan tool bawaan (**Volume**, **Scroll**, **Zoom**, **Undo**, **Brightness**) maupun beberapa tool **Custom** sekaligus — lengkap dengan kustomisasi **nama tool** (otomatis menyesuaikan ukuran & terbungkus rapi agar tidak pernah *overflow* keluar lingkaran tengah) serta **4 jenis kustomisasi ikon** (24 ikon vektor bawaan, emoji/teks singkat, ikon simbolik sistem Adwaita, atau file SVG/PNG kustom).
+- **Aplikasi Pengaturan Visual (`linux-wheel-settings`):**
+  Tampilan pengaturan GTK4 / Libadwaita bawaan dengan pratinjau roda interaktif secara langsung, dropdown pemilihan untuk 6 slot tool, perekam shortcut keyboard, pemilih ikon visual, pengelola profil per-aplikasi 6 tool, dan simpan otomatis secara instan.
+- **Profil Khusus per Aplikasi untuk Semua 6 Tool (`[[app_profiles]]`):**
+  Otomatis mengganti **keenam slot roda** (atau hanya slot tertentu) berdasarkan nama aplikasi (`WM_CLASS`) maupun judul tab browser (misal **Figma** di Firefox/Chrome), serta mengingat tool terakhir yang dipakai di masing-masing aplikasi.
+- **Zoom Halus 125 Hz Ala Cubit Touchpad di Wayland:**
+  Pilih metode zoom sesuai selera: cubit 2 jari touchpad (`method = "pinch"`), `Ctrl + Scroll` (`"scroll"`), atau `Ctrl + +/-` (`"keys"`), plus klik untuk reset zoom (`Ctrl + 0`).
 - **Overlay Native GNOME Wayland (GNOME Shell 45–51):**
   - Digambar langsung di dalam GNOME Shell memakai Cairo — **tidak mencuri fokus aplikasi**, selalu di atas (termasuk aplikasi *fullscreen*), muncul di dekat kursor, dan otomatis mendeteksi aplikasi yang sedang aktif untuk profil per-app.
 - **Daemon Ringan Tanpa Dependensi Sistem Tambahan:**
@@ -115,7 +116,19 @@ gjs -m ui-preview/wheel-preview.js
 
 ---
 
-## Pengaturan (`config.toml`)
+## Pengaturan
+
+### Cara 1: Aplikasi Pengaturan Visual (Disarankan)
+
+Buka **Linux Wheel Settings** dari menu aplikasi GNOME atau jalankan di terminal:
+
+```bash
+linux-wheel-settings
+```
+
+Kamu bisa langsung mengatur keenam slot tool (seperti di Settings Windows 11), mengganti nama & ikon tool, merekam shortcut keyboard, membuat profil 6-tool per aplikasi (termasuk preset siap pakai untuk Figma, Firefox, dan VS Code), dan melihat hasilnya secara langsung di pratinjau roda.
+
+### Cara 2: Edit `config.toml` Secara Manual
 
 File konfigurasi user berada di:
 
@@ -124,6 +137,14 @@ File konfigurasi user berada di:
 ```
 
 Lihat [config/config.example.toml](config/config.example.toml) untuk daftar lengkap opsi beserta keterangannya. **Setiap perubahan yang disimpan otomatis terbaca dalam ~1 detik** saat idle tanpa perlu restart daemon.
+
+### Kustomisasi Ikon (4 Pilihan Format)
+
+Kolom `icon` pada setiap tool mendukung:
+- **24 ikon vektor bawaan:** `"volume"`, `"scroll"`, `"zoom"`, `"undo"`, `"brightness"`, `"custom"`, `"tabs"`, `"layers"`, `"brush"`, `"media"`, `"skip"`, `"music"`, `"timeline"`, `"rotate"`, `"palette"`, `"sliders"`, `"crop"`, `"history"`, `"workspace"`, `"window"`, `"code"`, `"terminal"`, `"search"`, `"star"`
+- **Emoji atau teks singkat:** `"text:🎨"`, `"text:Aa"`, `"text:±"`
+- **Ikon simbolik sistem (Adwaita):** `"symbolic:media-playback-start-symbolic"`
+- **File SVG atau PNG sendiri:** `"file:figma.svg"` (warna asli) atau `"mono:lucide-pen.svg"` (diwarnai putih bersih agar terlihat jelas di roda gelap; otomatis mencari di `~/.config/linux-wheel/icons/`)
 
 ### Ganti Mode Operasi 1 ↔ Mode 2 & Atur Kecepatan Muncul Menu
 
@@ -153,18 +174,33 @@ ccw_keys = ["PREVIOUSSONG"]
 click_keys = ["PLAYPAUSE"]
 ```
 
-### Profil Khusus per Aplikasi (memerlukan GNOME Shell Extension)
+### Profil Khusus per Aplikasi untuk Semua 6 Tool (memerlukan GNOME Shell Extension)
 
-`app_match` mencocokkan **nama aplikasi (`WM_CLASS`) maupun judul tab/jendela aktif** — jadi web app seperti **Figma** di dalam tab Firefox/Chrome pun bisa terdeteksi otomatis saat kamu berpindah tab!
+`app_match` mencocokkan **nama aplikasi (`WM_CLASS`) maupun judul tab/jendela aktif** — jadi web app seperti **Figma** di dalam tab Firefox/Chrome pun bisa terdeteksi otomatis saat kamu berpindah tab! Setiap profil bisa mengganti **keenam tool sekaligus** (`[[app_profiles.tools]]`) atau hanya slot tertentu (`[[app_profiles.slot_overrides]]`).
 
 ```toml
 [[app_profiles]]
+name = "Figma"
 app_match = "figma"
-label = "Figma"
+
+[[app_profiles.tools]]
+id = "figma-zoom"
+label = "Canvas Zoom"
+icon = "zoom"
+kind = "zoom"
+method = "pinch"
+step_threshold = 100
+
+[[app_profiles.tools]]
+id = "figma-layers"
+label = "Layer Order"
+icon = "layers"
+kind = "custom"
 step_threshold = 200
 cw_keys = ["RIGHTBRACE"]        # Bring Forward
 ccw_keys = ["LEFTBRACE"]        # Send Backward
 click_keys = ["LEFTSHIFT", "1"] # Zoom to Fit
+# ...atau atur semua 6 slot dengan mudah lewat aplikasi `linux-wheel-settings`!
 ```
 
 ---

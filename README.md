@@ -21,13 +21,14 @@ A lightweight Linux desktop radial controller inspired by **Windows 11 Wheel / M
     - Short click while closed triggers the active tool's click action (e.g., Mute for Volume, Reset Zoom `Ctrl+0` for Zoom, Undo for Undo, Play/Pause for Custom).
   - **Mode 2 (`click` — Tap-to-Open / Tap-to-Confirm):**
     - Tap knob once to open the wheel immediately (no holding required) → rotate to highlight a tool → tap once more to switch and close.
-- **6 Built-in Tools:**
-  1. **Volume** — System volume up/down + click to mute (`uinput` media keys with native GNOME OSD, or `wpctl`)
-  2. **Scroll** — High-resolution vertical scrolling (`REL_WHEEL` + `REL_WHEEL_HI_RES`)
-  3. **Zoom** — Smooth two-finger touchpad pinch-to-zoom (`method = "pinch"`), `Ctrl + Scroll` (`"scroll"`), or `Ctrl + +/-` (`"keys"`), plus click to reset zoom (`Ctrl + 0`)
-  4. **Undo** — `Ctrl + Z` (CCW) / `Ctrl + Shift + Z` (CW)
-  5. **Brightness** — Screen brightness up/down (`uinput` brightness keys with native GNOME OSD, or GNOME SettingsDaemon D-Bus)
-  6. **Custom** — Any configurable keyboard shortcut chord (`cw_keys`, `ccw_keys`, `click_keys`) plus optional **per-application profiles** (`[[app_profiles]]`)
+- **Fully Configurable 6 Wheel Slots (Windows 11 Wheel Style):**
+  Configure, reorder, or replace **any** of the 6 slots with built-in tools (**Volume**, **Scroll**, **Zoom**, **Undo**, **Brightness**) or multiple **Custom** shortcut tools — complete with customizable center display names (auto-fitted & wrapped so long names never overflow) and **4-tier icon customization** (24 built-in vector icons, emoji/text glyphs, system Adwaita symbolic icons, or custom SVG/PNG files).
+- **Native Settings App (`linux-wheel-settings`):**
+  Built-in GTK4 / Libadwaita Settings UI with a live interactive radial wheel preview, per-slot dropdowns, shortcut recorder, visual icon picker, full 6-tool per-app profile manager, and instant apply.
+- **Full 6-Tool Per-Application Profiles (`[[app_profiles]]`):**
+  Automatically switch **all 6 wheel tools** (or override specific slots) based on either the focused app's `WM_CLASS` or browser tab title (e.g., **Figma** inside Firefox/Chrome), with per-profile active tool memory.
+- **Smooth 125 Hz Pinch-to-Zoom on Wayland:**
+  Choose between native two-finger touchpad pinch-to-zoom (`method = "pinch"`), `Ctrl + Scroll` (`"scroll"`), or `Ctrl + +/-` (`"keys"`), plus click to reset zoom (`Ctrl + 0`).
 - **Native GNOME Wayland Overlay (GNOME Shell 45–51):**
   - Rendered directly inside GNOME Shell with Cairo — **zero focus stealing**, always on top (including fullscreen apps), appears near the cursor, and reports the active window class to the daemon for per-app profiles.
 - **Tiny, Zero-System-Dependency Daemon:**
@@ -117,6 +118,18 @@ gjs -m ui-preview/wheel-preview.js
 
 ## Configuration
 
+### Option A: Visual Settings App (Recommended)
+
+Launch the native GTK4 / Libadwaita Settings window from the GNOME App Grid (**Linux Wheel Settings**) or terminal:
+
+```bash
+linux-wheel-settings
+```
+
+You can visually configure all 6 wheel slots, customize tool names and icons, record keyboard shortcuts, create full 6-tool per-app profiles (including starter presets for Figma, Firefox, and VS Code), and preview changes live — everything applies immediately.
+
+### Option B: Edit `config.toml` Directly
+
 Your user configuration lives at:
 
 ```text
@@ -124,6 +137,14 @@ Your user configuration lives at:
 ```
 
 See [config/config.example.toml](config/config.example.toml) for the full documented template. **Changes are automatically reloaded within ~1 second while idle** — no manual service restart needed.
+
+### Customizing Icons (4 Formats)
+
+Every tool's `icon` field supports:
+- **Built-in vector icons (24):** `"volume"`, `"scroll"`, `"zoom"`, `"undo"`, `"brightness"`, `"custom"`, `"tabs"`, `"layers"`, `"brush"`, `"media"`, `"skip"`, `"music"`, `"timeline"`, `"rotate"`, `"palette"`, `"sliders"`, `"crop"`, `"history"`, `"workspace"`, `"window"`, `"code"`, `"terminal"`, `"search"`, `"star"`
+- **Emoji or short text:** `"text:🎨"`, `"text:Aa"`, `"text:±"`
+- **System Adwaita symbolic icon:** `"symbolic:media-playback-start-symbolic"`
+- **Custom SVG or PNG file:** `"file:figma.svg"` (keeps original colors) or `"mono:lucide-pen.svg"` (tints crisp white for dark wheel; resolves `~/.config/linux-wheel/icons/` automatically)
 
 ### Switching Between Mode 1 and Mode 2 & Adjusting Hold Delay
 
@@ -153,18 +174,33 @@ ccw_keys = ["PREVIOUSSONG"]
 click_keys = ["PLAYPAUSE"]
 ```
 
-### Per-Application Profiles (requires GNOME Shell Extension)
+### Per-Application Profiles (All 6 Tools — requires GNOME Shell Extension)
 
-`app_match` checks **both** the window `WM_CLASS` and the active window/tab title — so web apps like **Figma** running inside Firefox or Chrome are detected automatically as you switch tabs!
+`app_match` checks **both** the window `WM_CLASS` and the active window/tab title — so web apps like **Figma** running inside Firefox or Chrome are detected automatically as you switch tabs! Each profile can override **all 6 wheel tools** (`[[app_profiles.tools]]`) or patch individual slots (`[[app_profiles.slot_overrides]]`).
 
 ```toml
 [[app_profiles]]
+name = "Figma"
 app_match = "figma"
-label = "Figma"
+
+[[app_profiles.tools]]
+id = "figma-zoom"
+label = "Canvas Zoom"
+icon = "zoom"
+kind = "zoom"
+method = "pinch"
+step_threshold = 100
+
+[[app_profiles.tools]]
+id = "figma-layers"
+label = "Layer Order"
+icon = "layers"
+kind = "custom"
 step_threshold = 200
-cw_keys = ["RIGHTBRACE"]     # Bring Forward
-ccw_keys = ["LEFTBRACE"]     # Send Backward
+cw_keys = ["RIGHTBRACE"]        # Bring Forward
+ccw_keys = ["LEFTBRACE"]        # Send Backward
 click_keys = ["LEFTSHIFT", "1"] # Zoom to Fit
+# ...add up to 6 slots (or configure them visually in `linux-wheel-settings`)!
 ```
 
 ### Using With Other Rotary Dials / Keyboards
@@ -206,7 +242,8 @@ chmod +x uninstall.sh
 linux-wheel/
 ├── assets/                             # README screenshot and demo GIF
 ├── daemon/                             # Rust backend (evdev, uinput, state machine, IPC)
-├── gnome-extension/linux-wheel@local/  # Native GNOME Shell 45–51 radial wheel overlay
+├── gnome-extension/linux-wheel@local/  # Native GNOME Shell 45–51 radial wheel overlay & shared Cairo renderer
+├── ui-settings/                        # Native GTK4 / Libadwaita Settings GUI & .desktop entry
 ├── ui-preview/wheel-preview.js         # Standalone GTK4/GJS preview overlay
 ├── config/config.example.toml          # Documented default configuration
 ├── systemd/linux-wheel.service         # systemd user service unit

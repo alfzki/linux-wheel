@@ -6,12 +6,27 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-31
+
 ### Added
-- Native Wayland **two-finger touchpad pinch-to-zoom** (`method = "pinch"` for the Zoom tool) via a virtual multitouch `/dev/uinput` touchpad (`linux-wheel-touchpad`) with continuous smooth pinch sessions and automatic finger release.
-- Active window & browser tab **title matching** for `[[app_profiles]]` (`notify::title` tracking in the GNOME Shell Extension), enabling automatic detection of web apps such as **Figma** inside Firefox/Chrome.
+- **Windows 11-Style Settings App (`linux-wheel-settings`)**: Native GTK4 / Libadwaita configurator with a live interactive radial wheel preview, per-slot dropdowns + full tool editor dialog, live keyboard shortcut recorder, 4-mode visual icon picker, full 6-tool per-app profile manager (with Figma, Firefox, and VS Code starter presets), custom SVG desktop icon, and GNOME App Grid launcher (`dev.linuxwheel.Settings.desktop`).
+- **Full 6-Tool Customization & 6-Tool Per-App Profiles**: Configure, reorder, or replace any of the 6 slots (including multiple Custom tools, per-tool sensitivity, and per-tool direction invert) globally or per application via `[[app_profiles.tools]]` or partial `[[app_profiles.slot_overrides]]`, with automatic per-profile active tool memory.
+- **4-Tier Icon Customization System**:
+  - **24 built-in crisp Cairo vector icons** (`volume`, `scroll`, `zoom`, `undo`, `brightness`, `custom`, `tabs`, `layers`, `brush`, `media`, `skip`, `music`, `timeline`, `rotate`, `palette`, `sliders`, `crop`, `history`, `workspace`, `window`, `code`, `terminal`, `search`, `star`).
+  - **Emoji / short text glyphs** (`text:🎨`, `text:Aa`, `text:±`).
+  - **System Adwaita symbolic icons** (`symbolic:media-playback-start-symbolic`, searchable in Settings).
+  - **Custom SVG & PNG files** (`file:` original colors or `mono:` auto-recolored crisp white, resolved from `~/.config/linux-wheel/icons/` or absolute paths).
+- **Anti-Overflow Center Hub Labels**: Adaptive PangoCairo font sizing, 2-line word wrapping, ellipsis truncation, and circular clipping so long custom tool names never overflow the wheel hub.
+- **Smooth 125 Hz Native Wayland Pinch-to-Zoom** (`method = "pinch"` for the Zoom tool) via a virtual multitouch `/dev/uinput` touchpad (`linux-wheel-touchpad`) with non-blocking eased interpolation.
+- **Browser Tab Title Matching** for `[[app_profiles]]` (`notify::title` tracking in the GNOME Shell Extension), enabling automatic profile switching for web apps such as **Figma** inside Firefox/Chrome.
+- **Early `Fn`-Release & `Esc` Auto-Close Handling**: Passively watches sibling USB keyboard/media interfaces (without grabbing) so releasing `Fn` while the wheel is open immediately closes it (confirming if rotated to a new tool, or canceling if unrotated), `Esc` always cancels, and a failsafe timeout prevents stuck overlays.
+- **Smart Fresh-Install vs Update Detection** in `install.sh`: preserves user config, automatically restarts a running daemon on update, and reports whether GNOME Shell Extension files changed.
+- Daemon CLI JSON config bridge (`--dump-config-json`, `--write-config-json`) and instant IPC reload (`{"type":"reload"}`).
+- Cropped README screenshot and animated GNOME Wayland demo GIF (`assets/`).
 
 ### Changed
-- Reduced default `hold_threshold_ms` from `280 ms` to `180 ms`, tightened fast poll tick to `10 ms`, and sped up GNOME overlay fade animations (`70 ms`).
+- Reduced default `hold_threshold_ms` from `280 ms` to `180 ms`, default `menu_idle_timeout_ms` from `4000 ms` to `2000 ms`, tightened fast poll tick to `10 ms` (`8 ms` while pinching), and sped up GNOME overlay fade animations (`70 ms`).
+- Consolidated wheel & icon Cairo rendering into a shared `wheelRenderer.js` module used across the GNOME Shell Extension, GTK4 Preview, and Settings GUI.
 
 ## [0.1.0] - 2026-12-30
 
