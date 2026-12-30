@@ -3,6 +3,7 @@ mod config;
 mod device;
 mod ipc;
 mod state;
+mod window_watcher;
 
 use actions::ActionExecutor;
 use config::{
@@ -11,7 +12,7 @@ use config::{
 };
 use device::{find_companion_watch_devices, find_dial_device};
 use evdev::{InputEventKind, Key, RelativeAxisType};
-use ipc::{build_ui_state, notify_daemon_reload, IncomingUiMessage, IpcServer};
+use ipc::{build_ui_state, notify_daemon_reload, send_ipc_json, IncomingUiMessage, IpcServer};
 use state::{ModeState, StateEffect, WheelStateMachine};
 use std::env;
 use std::fs;
@@ -32,6 +33,7 @@ fn main() {
     let mut config_arg: Option<PathBuf> = None;
     let mut dump_config_json = false;
     let mut write_config_json = false;
+    let mut sim_commands: Vec<String> = Vec::new();
 
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
@@ -43,14 +45,43 @@ fn main() {
             dump_config_json = true;
         } else if arg == "--write-config-json" {
             write_config_json = true;
+        } else if arg == "--sim" {
+            if let Some(cmd) = args.next() {
+                sim_commands.push(cmd);
+            } else {
+                eprintln!("[error] --sim requires a command (open|next|prev|close|cancel|click|rotate:<n>|app:<class>[:<title>])");
+                std::process::exit(1);
+            }
         } else if arg == "--help" || arg == "-h" {
             println!("linux-wheel-daemon");
             println!("Usage: linux-wheel-daemon [OPTIONS]");
             println!("  -c, --config <PATH>      Path to config.toml");
             println!("      --dump-config-json   Print parsed config as JSON and exit");
             println!("      --write-config-json  Read config JSON from stdin, save TOML, and notify daemon");
+            println!("      --sim <CMD>          Send simulated event to running daemon and exit");
+            println!("                           CMD: open | next | prev | close | cancel | click");
+            println!("                                rotate:<delta> | app:<wm_class>[:<title>]");
             return;
         }
+    }
+
+    if !sim_commands.is_empty() {
+        let socket_path = default_socket_path();
+        for cmd in sim_commands {
+            let Some(payload) = build_sim_ipc_json(&cmd) else {
+                eprintln!("[error] Unknown --sim command: '{cmd}'");
+                std::process::exit(1);
+            };
+            if let Err(err) = send_ipc_json(&socket_path, &payload) {
+                eprintln!(
+                    "[error] Could not send simulation event to {}: {err}",
+                    socket_path.display()
+                );
+                eprintln!("Is linux-wheel-daemon running?");
+                std::process::exit(1);
+            }
+        }
+        return;
     }
 
     let config_path = resolve_config_path(config_arg.as_deref());
@@ -134,19 +165,57 @@ fn main() {
         sm.config.tools.len()
     );
 
+    window_watcher::spawn_if_supported(ipc_server.incoming_sender());
+
     let mut waiting_logged = false;
 
     while RUNNING.load(Ordering::SeqCst) {
-        drain_incoming_ui(&ipc_server, &mut sm, &config_path, &mut last_cfg_mtime);
+        drain_incoming_ui(
+            &ipc_server,
+            &mut sm,
+            &mut executor,
+            &config_path,
+            &mut last_cfg_mtime,
+        );
+        maybe_reload_config(
+            &config_path,
+            &mut last_cfg_mtime,
+            &mut last_cfg_check,
+            &mut sm,
+            &ipc_server,
+        );
 
         let Some(mut found) = find_dial_device(&sm.config.device) else {
             if !waiting_logged {
                 eprintln!("[device] Waiting for dial device (260d:0042 / System Multi Axis)...");
                 waiting_logged = true;
             }
-            thread::sleep(Duration::from_millis(
-                sm.config.device.reconnect_interval_ms.max(200),
-            ));
+            // Wait in short slices so IPC simulations & config reloads remain responsive
+            // even when no physical knob hardware is connected (e.g. VM testing).
+            let wait_total = Duration::from_millis(sm.config.device.reconnect_interval_ms.max(200));
+            let wait_start = Instant::now();
+            while RUNNING.load(Ordering::SeqCst) && wait_start.elapsed() < wait_total {
+                drain_incoming_ui(
+                    &ipc_server,
+                    &mut sm,
+                    &mut executor,
+                    &config_path,
+                    &mut last_cfg_mtime,
+                );
+                maybe_reload_config(
+                    &config_path,
+                    &mut last_cfg_mtime,
+                    &mut last_cfg_check,
+                    &mut sm,
+                    &ipc_server,
+                );
+                let now = Instant::now();
+                let tick_effects = sm.tick(now);
+                apply_effects(tick_effects, &sm, &mut executor, &ipc_server);
+                executor.tick(now);
+                let sleep_ms = if executor.is_pinch_active() { 8 } else { 50 };
+                thread::sleep(Duration::from_millis(sleep_ms));
+            }
             continue;
         };
 
@@ -175,7 +244,13 @@ fn main() {
         let fd = found.device.as_raw_fd();
 
         while RUNNING.load(Ordering::SeqCst) {
-            drain_incoming_ui(&ipc_server, &mut sm, &config_path, &mut last_cfg_mtime);
+            drain_incoming_ui(
+                &ipc_server,
+                &mut sm,
+                &mut executor,
+                &config_path,
+                &mut last_cfg_mtime,
+            );
             maybe_reload_config(
                 &config_path,
                 &mut last_cfg_mtime,
@@ -313,14 +388,53 @@ fn main() {
     eprintln!("[daemon] Shutting down cleanly.");
 }
 
+fn build_sim_ipc_json(cmd: &str) -> Option<String> {
+    let trimmed = cmd.trim();
+    if let Some(rest) = trimmed.strip_prefix("app:") {
+        let (wm_class, title) = match rest.split_once(':') {
+            Some((c, t)) => (c, t),
+            None => (rest, ""),
+        };
+        return serde_json::to_string(&serde_json::json!({
+            "type": "active_app",
+            "wm_class": wm_class,
+            "title": title,
+        }))
+        .ok();
+    }
+    if let Some(rest) = trimmed.strip_prefix("rotate:") {
+        let delta: i32 = rest.trim().parse().ok()?;
+        return serde_json::to_string(&serde_json::json!({
+            "type": "simulate",
+            "action": "rotate",
+            "delta": delta,
+        }))
+        .ok();
+    }
+    match trimmed.to_ascii_lowercase().as_str() {
+        "open" | "close" | "confirm" | "cancel" | "next" | "prev" | "click" => {
+            serde_json::to_string(&serde_json::json!({
+                "type": "simulate",
+                "action": trimmed.to_ascii_lowercase(),
+            }))
+            .ok()
+        }
+        _ => None,
+    }
+}
+
 fn drain_incoming_ui(
     ipc_server: &IpcServer,
     sm: &mut WheelStateMachine,
+    executor: &mut ActionExecutor,
     config_path: &Path,
     last_mtime: &mut Option<SystemTime>,
 ) {
     let mut changed = false;
     let mut want_reload = false;
+    let mut sim_effects = Vec::new();
+    let now = Instant::now();
+
     while let Ok(msg) = ipc_server.incoming_rx.try_recv() {
         match msg {
             IncomingUiMessage::ActiveApp { wm_class, title } => {
@@ -331,6 +445,9 @@ fn drain_incoming_ui(
             IncomingUiMessage::Reload => {
                 want_reload = true;
             }
+            IncomingUiMessage::Simulate { action, delta } => {
+                sim_effects.extend(sm.on_simulate(&action, delta, now));
+            }
         }
     }
     if want_reload {
@@ -339,6 +456,9 @@ fn drain_incoming_ui(
         let new_cfg = load_or_create_config(Some(config_path));
         sm.reload_config(new_cfg);
         changed = true;
+    }
+    if !sim_effects.is_empty() {
+        apply_effects(sim_effects, sm, executor, ipc_server);
     }
     if changed {
         ipc_server.broadcast(&build_ui_state(sm));
@@ -408,5 +528,37 @@ fn maybe_reload_config(
         let new_cfg = load_or_create_config(Some(config_path));
         sm.reload_config(new_cfg);
         ipc_server.broadcast(&build_ui_state(sm));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sim_cli_builds_valid_ipc_messages() {
+        let open_json = build_sim_ipc_json("open").unwrap();
+        let parsed: IncomingUiMessage = serde_json::from_str(&open_json).unwrap();
+        assert!(matches!(
+            parsed,
+            IncomingUiMessage::Simulate { ref action, delta: None } if action == "open"
+        ));
+
+        let rot_json = build_sim_ipc_json("rotate:-200").unwrap();
+        let parsed: IncomingUiMessage = serde_json::from_str(&rot_json).unwrap();
+        assert!(matches!(
+            parsed,
+            IncomingUiMessage::Simulate { ref action, delta: Some(-200) } if action == "rotate"
+        ));
+
+        let app_json = build_sim_ipc_json("app:firefox:UI Kit: Figma").unwrap();
+        let parsed: IncomingUiMessage = serde_json::from_str(&app_json).unwrap();
+        assert!(matches!(
+            parsed,
+            IncomingUiMessage::ActiveApp { ref wm_class, ref title }
+                if wm_class == "firefox" && title == "UI Kit: Figma"
+        ));
+
+        assert!(build_sim_ipc_json("invalid_cmd").is_none());
     }
 }

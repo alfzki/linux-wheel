@@ -247,7 +247,14 @@ impl ActionExecutor {
             }
             ToolKind::Brightness => {
                 let method = tool.method.as_deref().unwrap_or("uinput");
-                if method == "dbus" {
+                if method == "brightnessctl" {
+                    let arg = if dir_cw { "5%+" } else { "5%-" };
+                    if let Err(err) = Command::new("brightnessctl").args(["set", arg]).status() {
+                        eprintln!(
+                            "[actions] Failed to run brightnessctl ({err}); is brightnessctl installed?"
+                        );
+                    }
+                } else if method == "dbus" {
                     let fn_name = if dir_cw { "StepUp" } else { "StepDown" };
                     let _ = Command::new("gdbus")
                         .args([

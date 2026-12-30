@@ -71,7 +71,7 @@ persist_active_tool = true
 #      "window", "code", "terminal", "search", "star"
 #   2. Emoji or short text glyph:
 #      "text:🎨", "text:Aa", "text:±", "text:⌘"
-#   3. System Adwaita symbolic icon (auto-tinted white):
+#   3. System symbolic icon (auto-tinted white; searches Adwaita, Breeze, Papirus, hicolor):
 #      "symbolic:media-playback-start-symbolic", "symbolic:camera-photo-symbolic"
 #   4. Custom SVG or PNG file (absolute path, ~/..., or filename in ~/.config/linux-wheel/icons/):
 #      "file:figma.svg"       -> keeps original colors (great for colorful logos)
@@ -83,7 +83,7 @@ label = "Volume"
 icon = "volume"
 kind = "volume"
 step_threshold = 200
-# "uinput" (sends KEY_VOLUMEUP/DOWN/MUTE -> triggers native GNOME OSD) or "wpctl"
+# "uinput" (sends KEY_VOLUMEUP/DOWN/MUTE -> native DE OSD) or "wpctl" (universal PipeWire)
 method = "uinput"
 
 [[tools]]
@@ -123,7 +123,7 @@ label = "Brightness"
 icon = "brightness"
 kind = "brightness"
 step_threshold = 200
-# "uinput" (sends KEY_BRIGHTNESSUP/DOWN -> triggers native GNOME OSD) or "dbus" (GNOME Power)
+# "uinput" (KEY_BRIGHTNESSUP/DOWN -> native DE OSD), "brightnessctl" (universal backlight), or "dbus" (GNOME Power)
 method = "uinput"
 
 [[tools]]
@@ -140,7 +140,7 @@ ccw_keys = ["LEFTCTRL", "LEFTSHIFT", "TAB"]
 click_keys = ["PLAYPAUSE"]
 
 # ==============================================================================
-# Optional: Per-Application Profiles (requires GNOME Shell Extension)
+# Optional: Per-Application Profiles (GNOME Extension / native Hyprland & Sway)
 # ==============================================================================
 # `app_match` matches either the window WM_CLASS OR the active window/tab title
 # (so web apps like Figma inside Firefox/Chrome are detected automatically!).

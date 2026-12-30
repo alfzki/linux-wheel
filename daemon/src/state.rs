@@ -371,6 +371,68 @@ impl WheelStateMachine {
         effects
     }
 
+    /// Simulated input handler (for testing overlays & profiles without physical knob hardware).
+    pub fn on_simulate(
+        &mut self,
+        action: &str,
+        delta: Option<i32>,
+        now: Instant,
+    ) -> Vec<StateEffect> {
+        let mut effects = Vec::new();
+        match action.trim().to_ascii_lowercase().as_str() {
+            "open" => {
+                self.open_wheel(now, false, 0);
+                effects.push(StateEffect::BroadcastUi);
+            }
+            "close" | "confirm" => {
+                if self.is_wheel_visible() {
+                    self.confirm_highlighted(&mut effects);
+                }
+            }
+            "cancel" => {
+                effects.extend(self.on_cancel());
+            }
+            "next" => {
+                let step = if self.is_wheel_visible() {
+                    self.config.behavior.menu_step_threshold.max(1)
+                } else {
+                    self.effective_tools()
+                        .get(self.active_index)
+                        .map(|t| t.step_threshold.max(1))
+                        .unwrap_or(200)
+                };
+                effects.extend(self.on_dial(step, now));
+            }
+            "prev" => {
+                let step = if self.is_wheel_visible() {
+                    self.config.behavior.menu_step_threshold.max(1)
+                } else {
+                    self.effective_tools()
+                        .get(self.active_index)
+                        .map(|t| t.step_threshold.max(1))
+                        .unwrap_or(200)
+                };
+                effects.extend(self.on_dial(-step, now));
+            }
+            "click" => {
+                if self.is_wheel_visible() {
+                    self.confirm_highlighted(&mut effects);
+                } else {
+                    effects.push(StateEffect::RunToolClick {
+                        tool_index: self.active_index,
+                    });
+                }
+            }
+            "rotate" => {
+                if let Some(d) = delta {
+                    effects.extend(self.on_dial(d, now));
+                }
+            }
+            _ => {}
+        }
+        effects
+    }
+
     pub fn tick(&mut self, now: Instant) -> Vec<StateEffect> {
         let mut effects = Vec::new();
         match self.mode {
@@ -828,6 +890,35 @@ mod tests {
 
         // Failsafe timeout fires after 3000ms of inactivity even while held_from_open == true
         sm.tick(t0 + Duration::from_millis(3400));
+        assert!(!sm.is_wheel_visible());
+        assert_eq!(sm.active_index, 1);
+    }
+
+    #[test]
+    fn simulation_commands_open_step_confirm_and_cancel() {
+        let mut sm = test_sm();
+        let t0 = Instant::now();
+
+        let eff = sm.on_simulate("open", None, t0);
+        assert!(sm.is_wheel_visible());
+        assert!(eff.iter().any(|e| matches!(e, StateEffect::BroadcastUi)));
+
+        sm.on_simulate("next", None, t0 + Duration::from_millis(50));
+        sm.on_simulate("next", None, t0 + Duration::from_millis(100));
+        assert_eq!(sm.highlighted_index, 2);
+
+        sm.on_simulate("prev", None, t0 + Duration::from_millis(150));
+        assert_eq!(sm.highlighted_index, 1);
+
+        sm.on_simulate("close", None, t0 + Duration::from_millis(200));
+        assert!(!sm.is_wheel_visible());
+        assert_eq!(sm.active_index, 1);
+
+        // Open again, move, then cancel -> stays on index 1
+        sm.on_simulate("open", None, t0 + Duration::from_millis(250));
+        sm.on_simulate("next", None, t0 + Duration::from_millis(300));
+        assert_eq!(sm.highlighted_index, 2);
+        sm.on_simulate("cancel", None, t0 + Duration::from_millis(350));
         assert!(!sm.is_wheel_visible());
         assert_eq!(sm.active_index, 1);
     }

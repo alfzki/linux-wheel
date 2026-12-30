@@ -37,6 +37,11 @@ pub enum IncomingUiMessage {
         title: String,
     },
     Reload,
+    Simulate {
+        action: String,
+        #[serde(default)]
+        delta: Option<i32>,
+    },
 }
 
 pub fn build_ui_state(sm: &WheelStateMachine) -> UiStateMessage {
@@ -64,18 +69,26 @@ pub fn build_ui_state(sm: &WheelStateMachine) -> UiStateMessage {
     }
 }
 
+/// Send a single newline-delimited JSON command to a running daemon over its Unix socket.
+pub fn send_ipc_json(socket_path: &Path, json_payload: &str) -> std::io::Result<()> {
+    let mut stream = UnixStream::connect(socket_path)?;
+    stream.write_all(json_payload.as_bytes())?;
+    if !json_payload.ends_with('\n') {
+        stream.write_all(b"\n")?;
+    }
+    stream.flush()
+}
+
 /// Best-effort ping to a running daemon to immediately reload config.toml.
 pub fn notify_daemon_reload(socket_path: &Path) {
-    if let Ok(mut stream) = UnixStream::connect(socket_path) {
-        let _ = stream.write_all(b"{\"type\":\"reload\"}\n");
-        let _ = stream.flush();
-    }
+    let _ = send_ipc_json(socket_path, r#"{"type":"reload"}"#);
 }
 
 pub struct IpcServer {
     socket_path: PathBuf,
     clients: Arc<Mutex<Vec<UnixStream>>>,
     last_state_json: Arc<Mutex<String>>,
+    incoming_tx: Sender<IncomingUiMessage>,
     pub incoming_rx: Receiver<IncomingUiMessage>,
 }
 
@@ -94,6 +107,7 @@ impl IpcServer {
 
         let clients_bg = Arc::clone(&clients);
         let last_state_bg = Arc::clone(&last_state_json);
+        let incoming_tx_bg = incoming_tx.clone();
 
         thread::spawn(move || {
             for conn in listener.incoming() {
@@ -106,7 +120,7 @@ impl IpcServer {
                         }
 
                         if let Ok(read_stream) = stream.try_clone() {
-                            let tx = incoming_tx.clone();
+                            let tx = incoming_tx_bg.clone();
                             thread::spawn(move || {
                                 let reader = BufReader::new(read_stream);
                                 for line in reader.lines().map_while(Result::ok) {
@@ -138,8 +152,13 @@ impl IpcServer {
             socket_path,
             clients,
             last_state_json,
+            incoming_tx,
             incoming_rx,
         })
+    }
+
+    pub fn incoming_sender(&self) -> Sender<IncomingUiMessage> {
+        self.incoming_tx.clone()
     }
 
     pub fn broadcast(&self, state: &UiStateMessage) {
