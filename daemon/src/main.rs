@@ -7,14 +7,15 @@ mod state;
 use actions::ActionExecutor;
 use config::{
     default_socket_path, load_or_create_config, load_saved_tool_index, resolve_config_path,
-    save_active_tool,
+    save_active_tool, save_config_atomic, Config,
 };
-use device::find_dial_device;
+use device::{find_companion_watch_devices, find_dial_device};
 use evdev::{InputEventKind, Key, RelativeAxisType};
-use ipc::{build_ui_state, IncomingUiMessage, IpcServer};
+use ipc::{build_ui_state, notify_daemon_reload, IncomingUiMessage, IpcServer};
 use state::{ModeState, StateEffect, WheelStateMachine};
 use std::env;
 use std::fs;
+use std::io::{self, Read};
 use std::os::unix::io::AsRawFd;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -28,26 +29,71 @@ extern "C" fn handle_signal(_sig: libc::c_int) {
 }
 
 fn main() {
-    unsafe {
-        libc::signal(libc::SIGINT, handle_signal as *const () as usize);
-        libc::signal(libc::SIGTERM, handle_signal as *const () as usize);
-    }
-
     let mut config_arg: Option<PathBuf> = None;
+    let mut dump_config_json = false;
+    let mut write_config_json = false;
+
     let mut args = env::args().skip(1);
     while let Some(arg) = args.next() {
         if arg == "--config" || arg == "-c" {
             if let Some(p) = args.next() {
                 config_arg = Some(PathBuf::from(p));
             }
+        } else if arg == "--dump-config-json" {
+            dump_config_json = true;
+        } else if arg == "--write-config-json" {
+            write_config_json = true;
         } else if arg == "--help" || arg == "-h" {
             println!("linux-wheel-daemon");
-            println!("Usage: linux-wheel-daemon [--config <path/to/config.toml>]");
+            println!("Usage: linux-wheel-daemon [OPTIONS]");
+            println!("  -c, --config <PATH>      Path to config.toml");
+            println!("      --dump-config-json   Print parsed config as JSON and exit");
+            println!("      --write-config-json  Read config JSON from stdin, save TOML, and notify daemon");
             return;
         }
     }
 
     let config_path = resolve_config_path(config_arg.as_deref());
+
+    if dump_config_json {
+        let cfg = load_or_create_config(Some(&config_path));
+        match serde_json::to_string_pretty(&cfg) {
+            Ok(json) => println!("{json}"),
+            Err(err) => {
+                eprintln!("[error] Failed to serialize config: {err}");
+                std::process::exit(1);
+            }
+        }
+        return;
+    }
+
+    if write_config_json {
+        let mut raw = String::new();
+        if let Err(err) = io::stdin().read_to_string(&mut raw) {
+            eprintln!("[error] Failed to read JSON from stdin: {err}");
+            std::process::exit(1);
+        }
+        let mut cfg: Config = match serde_json::from_str(&raw) {
+            Ok(c) => c,
+            Err(err) => {
+                eprintln!("[error] Invalid config JSON: {err}");
+                std::process::exit(1);
+            }
+        };
+        cfg.normalize();
+        if let Err(err) = save_config_atomic(&config_path, &cfg) {
+            eprintln!("[error] Failed to save {}: {err}", config_path.display());
+            std::process::exit(1);
+        }
+        notify_daemon_reload(&default_socket_path());
+        return;
+    }
+
+    unsafe {
+        libc::signal(libc::SIGINT, handle_signal as *const () as usize);
+        libc::signal(libc::SIGTERM, handle_signal as *const () as usize);
+    }
+
     let cfg = load_or_create_config(Some(&config_path));
     let mut last_cfg_mtime = file_mtime(&config_path);
     let mut last_cfg_check = Instant::now();
@@ -91,7 +137,7 @@ fn main() {
     let mut waiting_logged = false;
 
     while RUNNING.load(Ordering::SeqCst) {
-        drain_incoming_ui(&ipc_server, &mut sm);
+        drain_incoming_ui(&ipc_server, &mut sm, &config_path, &mut last_cfg_mtime);
 
         let Some(mut found) = find_dial_device(&sm.config.device) else {
             if !waiting_logged {
@@ -117,10 +163,19 @@ fn main() {
             }
         }
 
+        let id = found.device.input_id();
+        let mut companions = find_companion_watch_devices(&found.path, id.vendor(), id.product());
+        if !companions.is_empty() {
+            eprintln!(
+                "[device] Watching {} sibling interface(s) passively for Fn-release / Esc",
+                companions.len()
+            );
+        }
+
         let fd = found.device.as_raw_fd();
 
         while RUNNING.load(Ordering::SeqCst) {
-            drain_incoming_ui(&ipc_server, &mut sm);
+            drain_incoming_ui(&ipc_server, &mut sm, &config_path, &mut last_cfg_mtime);
             maybe_reload_config(
                 &config_path,
                 &mut last_cfg_mtime,
@@ -136,13 +191,23 @@ fn main() {
             } else {
                 150
             };
-            let mut pfd = libc::pollfd {
+
+            let mut pfds = Vec::with_capacity(1 + companions.len());
+            pfds.push(libc::pollfd {
                 fd,
                 events: libc::POLLIN,
                 revents: 0,
-            };
+            });
+            for comp in &companions {
+                pfds.push(libc::pollfd {
+                    fd: comp.device.as_raw_fd(),
+                    events: libc::POLLIN,
+                    revents: 0,
+                });
+            }
 
-            let ret = unsafe { libc::poll(&mut pfd, 1, timeout_ms) };
+            let ret =
+                unsafe { libc::poll(pfds.as_mut_ptr(), pfds.len() as libc::nfds_t, timeout_ms) };
             let now = Instant::now();
 
             if ret < 0 {
@@ -155,14 +220,16 @@ fn main() {
             }
 
             if ret > 0 {
-                if (pfd.revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL)) != 0 {
+                let dial_revents = pfds[0].revents;
+                if (dial_revents & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL)) != 0 {
                     eprintln!("[device] Device disconnected; waiting to reconnect...");
                     break;
                 }
-                if (pfd.revents & libc::POLLIN) != 0 {
+
+                let mut all_effects = Vec::new();
+                if (dial_revents & libc::POLLIN) != 0 {
                     match found.device.fetch_events() {
                         Ok(events) => {
-                            let mut all_effects = Vec::new();
                             for ev in events {
                                 match ev.kind() {
                                     InputEventKind::Key(Key::BTN_0) => {
@@ -179,7 +246,6 @@ fn main() {
                                     _ => {}
                                 }
                             }
-                            apply_effects(all_effects, &sm, &mut executor, &ipc_server);
                         }
                         Err(err) => {
                             eprintln!("[device] Read error ({err}); reconnecting...");
@@ -187,6 +253,49 @@ fn main() {
                         }
                     }
                 }
+
+                // Passively drain sibling keyboard/media devices to catch early Fn-release or Esc
+                let mut dead_companions = Vec::new();
+                for (idx, comp) in companions.iter_mut().enumerate() {
+                    let rev = pfds[idx + 1].revents;
+                    if (rev & (libc::POLLERR | libc::POLLHUP | libc::POLLNVAL)) != 0 {
+                        dead_companions.push(idx);
+                        continue;
+                    }
+                    if (rev & libc::POLLIN) != 0 {
+                        match comp.device.fetch_events() {
+                            Ok(events) => {
+                                for ev in events {
+                                    if ev.value() != 1 {
+                                        continue;
+                                    }
+                                    if let InputEventKind::Key(key) = ev.kind() {
+                                        match key {
+                                            Key::KEY_VOLUMEUP
+                                            | Key::KEY_VOLUMEDOWN
+                                            | Key::KEY_MUTE => {
+                                                all_effects.extend(sm.on_fn_released());
+                                            }
+                                            Key::KEY_ESC => {
+                                                all_effects.extend(sm.on_cancel());
+                                            }
+                                            _ => {}
+                                        }
+                                    }
+                                }
+                            }
+                            Err(err) if err.kind() == io::ErrorKind::WouldBlock => {}
+                            Err(_) => {
+                                dead_companions.push(idx);
+                            }
+                        }
+                    }
+                }
+                for idx in dead_companions.into_iter().rev() {
+                    companions.remove(idx);
+                }
+
+                apply_effects(all_effects, &sm, &mut executor, &ipc_server);
             }
 
             let tick_effects = sm.tick(now);
@@ -204,8 +313,14 @@ fn main() {
     eprintln!("[daemon] Shutting down cleanly.");
 }
 
-fn drain_incoming_ui(ipc_server: &IpcServer, sm: &mut WheelStateMachine) {
+fn drain_incoming_ui(
+    ipc_server: &IpcServer,
+    sm: &mut WheelStateMachine,
+    config_path: &Path,
+    last_mtime: &mut Option<SystemTime>,
+) {
     let mut changed = false;
+    let mut want_reload = false;
     while let Ok(msg) = ipc_server.incoming_rx.try_recv() {
         match msg {
             IncomingUiMessage::ActiveApp { wm_class, title } => {
@@ -213,7 +328,17 @@ fn drain_incoming_ui(ipc_server: &IpcServer, sm: &mut WheelStateMachine) {
                     changed = true;
                 }
             }
+            IncomingUiMessage::Reload => {
+                want_reload = true;
+            }
         }
+    }
+    if want_reload {
+        *last_mtime = file_mtime(config_path);
+        eprintln!("[config] Instant reload requested via IPC");
+        let new_cfg = load_or_create_config(Some(config_path));
+        sm.reload_config(new_cfg);
+        changed = true;
     }
     if changed {
         ipc_server.broadcast(&build_ui_state(sm));
@@ -226,7 +351,7 @@ fn apply_effects(
     executor: &mut ActionExecutor,
     ipc_server: &IpcServer,
 ) {
-    let app_prof = sm.matching_app_profile();
+    let tools = sm.effective_tools();
     let mut need_broadcast = false;
 
     for eff in effects {
@@ -238,13 +363,13 @@ fn apply_effects(
                 tool_index,
                 clockwise,
             } => {
-                if let Some(tool) = sm.config.tools.get(tool_index) {
-                    executor.perform_rotate(tool, clockwise, app_prof);
+                if let Some(tool) = tools.get(tool_index) {
+                    executor.perform_rotate(tool, clockwise);
                 }
             }
             StateEffect::RunToolClick { tool_index } => {
-                if let Some(tool) = sm.config.tools.get(tool_index) {
-                    executor.perform_click(tool, app_prof);
+                if let Some(tool) = tools.get(tool_index) {
+                    executor.perform_click(tool);
                 }
             }
             StateEffect::PersistTool(tool_id) => {

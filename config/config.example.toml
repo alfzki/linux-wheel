@@ -1,6 +1,7 @@
 # Linux Wheel Configuration
 # Copy this file to: ~/.config/linux-wheel/config.toml
-# Changes are automatically reloaded by the daemon (~1s while idle).
+# You can edit this file visually using `linux-wheel-settings` (GTK4/Libadwaita app)
+# or edit it directly here — changes are reloaded automatically (~1s while idle).
 
 [device]
 # Default filter for Dareu Flex 75 (USB 2.4G Receiver System Multi Axis).
@@ -41,8 +42,9 @@ open_on_hold_rotate = true
 # - "toggle" : Hold to open, release, rotate freely, short click to confirm & close.
 menu_mode = "hybrid"
 
-# Auto-close timeout (ms) when the wheel is left open without BTN_0 held (0 = disabled).
-menu_idle_timeout_ms = 4000
+# Auto-close timeout (ms) when the wheel is left open without activity (0 = disabled).
+# Also acts as a failsafe if Fn is released early while holding the knob.
+menu_idle_timeout_ms = 2000
 
 # Invert clockwise / counter-clockwise menu navigation direction.
 invert_menu_rotation = false
@@ -51,8 +53,29 @@ invert_menu_rotation = false
 persist_active_tool = true
 
 # ==============================================================================
-# Default 6 Tools (arranged clockwise starting at 9 o'clock / left)
+# All 6 Default Tools (arranged clockwise starting at 9 o'clock / left)
 # ==============================================================================
+# Every slot can be set to ANY kind ("volume", "scroll", "zoom", "undo",
+# "brightness", or "custom") — you can reorder slots or put multiple custom
+# tools on the same wheel!
+#
+# Customizing `label`:
+#   Any display name shown in the wheel center (automatically shrinks, wraps to
+#   2 lines, and ellipsizes so long names never overflow the center circle).
+#
+# Customizing `icon` (4 supported formats):
+#   1. Built-in crisp vector icons (24 available):
+#      "volume", "scroll", "zoom", "undo", "brightness", "custom",
+#      "tabs", "layers", "brush", "media", "skip", "music", "timeline",
+#      "rotate", "palette", "sliders", "crop", "history", "workspace",
+#      "window", "code", "terminal", "search", "star"
+#   2. Emoji or short text glyph:
+#      "text:🎨", "text:Aa", "text:±", "text:⌘"
+#   3. System Adwaita symbolic icon (auto-tinted white):
+#      "symbolic:media-playback-start-symbolic", "symbolic:camera-photo-symbolic"
+#   4. Custom SVG or PNG file (absolute path, ~/..., or filename in ~/.config/linux-wheel/icons/):
+#      "file:figma.svg"       -> keeps original colors (great for colorful logos)
+#      "mono:lucide-pen.svg"  -> recolors to crisp white (great for black SVGs)
 
 [[tools]]
 id = "volume"
@@ -81,7 +104,7 @@ kind = "zoom"
 # Use 100 for silky-smooth "pinch" zoom, or 200 for stepped "scroll"/"keys" zoom.
 step_threshold = 100
 # Zoom method:
-# - "pinch"  : Smooth two-finger touchpad pinch-to-zoom (optical/viewport zoom via virtual touchpad)
+# - "pinch"  : Smooth 125 Hz two-finger touchpad pinch-to-zoom (optical/viewport zoom)
 # - "scroll" : Ctrl + Scroll (cursor-centered zoom; percentage zoom in browsers, canvas zoom in Figma/GIMP)
 # - "keys"   : Ctrl + '=' / Ctrl + '-' (best for terminals & editors that ignore Ctrl + Scroll)
 method = "scroll"
@@ -105,8 +128,8 @@ method = "uinput"
 
 [[tools]]
 id = "custom"
-label = "Custom"
-icon = "custom"
+label = "Tabs"
+icon = "tabs"
 kind = "custom"
 step_threshold = 300
 # Default: switch tabs (Ctrl+Tab / Ctrl+Shift+Tab), short click: Play/Pause.
@@ -117,32 +140,81 @@ ccw_keys = ["LEFTCTRL", "LEFTSHIFT", "TAB"]
 click_keys = ["PLAYPAUSE"]
 
 # ==============================================================================
-# Optional: Per-Application Custom Tool Profiles (requires GNOME Shell Extension)
-# app_match matches either the window WM_CLASS OR the active window/tab title
-# (so web apps like Figma inside Firefox/Chrome are detected automatically!).
+# Optional: Per-Application Profiles (requires GNOME Shell Extension)
 # ==============================================================================
+# `app_match` matches either the window WM_CLASS OR the active window/tab title
+# (so web apps like Figma inside Firefox/Chrome are detected automatically!).
+#
+# Each profile can override ALL 6 wheel tools via `[[app_profiles.tools]]`,
+# OR patch only specific slots (1..6) via `[[app_profiles.slot_overrides]]`.
+# Linux Wheel also remembers your last active tool separately for each app!
 
+# --- Example 1: Full 6-tool profile for Figma (works in browser tabs too!) ---
 # [[app_profiles]]
+# name = "Figma"
 # app_match = "figma"
-# label = "Figma"
+#
+# [[app_profiles.tools]]
+# id = "figma-zoom"
+# label = "Canvas Zoom"
+# icon = "zoom"
+# kind = "zoom"
+# method = "pinch"
+# step_threshold = 100
+#
+# [[app_profiles.tools]]
+# id = "figma-scroll"
+# label = "Scroll"
+# icon = "scroll"
+# kind = "scroll"
+# step_threshold = 100
+#
+# [[app_profiles.tools]]
+# id = "figma-undo"
+# label = "Undo"
+# icon = "undo"
+# kind = "undo"
+# step_threshold = 300
+#
+# [[app_profiles.tools]]
+# id = "figma-layers"
+# label = "Layer Order"
+# icon = "layers"
+# kind = "custom"
 # step_threshold = 200
-# # CW = Bring Forward (]), CCW = Send Backward ([), Click = Zoom to Fit (Shift+1)
 # cw_keys = ["RIGHTBRACE"]
 # ccw_keys = ["LEFTBRACE"]
 # click_keys = ["LEFTSHIFT", "1"]
+#
+# [[app_profiles.tools]]
+# id = "figma-font"
+# label = "Font Size"
+# icon = "text:Aa"
+# kind = "custom"
+# step_threshold = 200
+# cw_keys = ["LEFTCTRL", "LEFTSHIFT", "DOT"]
+# ccw_keys = ["LEFTCTRL", "LEFTSHIFT", "COMMA"]
+# click_keys = []
+#
+# [[app_profiles.tools]]
+# id = "figma-volume"
+# label = "Volume"
+# icon = "volume"
+# kind = "volume"
+# step_threshold = 200
 
+# --- Example 2: Partial slot override (only replaces Tool 6 in Firefox) ---
 # [[app_profiles]]
+# name = "Firefox"
 # app_match = "firefox"
-# label = "Tabs"
+#
+# [[app_profiles.slot_overrides]]
+# slot = 6
+# id = "ff-tabs"
+# label = "Switch Tabs"
+# icon = "tabs"
+# kind = "custom"
 # step_threshold = 300
 # cw_keys = ["LEFTCTRL", "TAB"]
 # ccw_keys = ["LEFTCTRL", "LEFTSHIFT", "TAB"]
 # click_keys = ["LEFTCTRL", "W"]
-
-# [[app_profiles]]
-# app_match = "code"
-# label = "Editor"
-# step_threshold = 300
-# cw_keys = ["LEFTCTRL", "PAGEDOWN"]
-# ccw_keys = ["LEFTCTRL", "PAGEUP"]
-# click_keys = ["LEFTCTRL", "P"]

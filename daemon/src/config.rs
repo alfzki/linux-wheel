@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -51,7 +52,7 @@ pub struct BehaviorConfig {
     pub menu_step_threshold: i32,
     /// If true, rotating while holding BTN_0 (past menu_step_threshold) opens the wheel immediately even before hold_threshold_ms.
     pub open_on_hold_rotate: bool,
-    /// Menu confirmation behavior: "hybrid" (default), "hold", or "toggle".
+    /// Menu confirmation behavior: "hybrid" (default), "click", "hold", or "toggle".
     pub menu_mode: MenuMode,
     /// Auto-close wheel after this many ms of inactivity when left open without BTN_0 held (0 = disabled).
     pub menu_idle_timeout_ms: u64,
@@ -72,10 +73,37 @@ pub enum ToolKind {
     Custom,
 }
 
+impl ToolKind {
+    pub fn default_label(self) -> &'static str {
+        match self {
+            ToolKind::Volume => "Volume",
+            ToolKind::Scroll => "Scroll",
+            ToolKind::Zoom => "Zoom",
+            ToolKind::Undo => "Undo",
+            ToolKind::Brightness => "Brightness",
+            ToolKind::Custom => "Custom",
+        }
+    }
+
+    pub fn default_icon(self) -> &'static str {
+        match self {
+            ToolKind::Volume => "volume",
+            ToolKind::Scroll => "scroll",
+            ToolKind::Zoom => "zoom",
+            ToolKind::Undo => "undo",
+            ToolKind::Brightness => "brightness",
+            ToolKind::Custom => "custom",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ToolConfig {
+    #[serde(default)]
     pub id: String,
+    #[serde(default)]
     pub label: String,
+    #[serde(default)]
     pub icon: String,
     pub kind: ToolKind,
     /// Accumulated REL_DIAL units needed to trigger 1 action step.
@@ -84,10 +112,10 @@ pub struct ToolConfig {
     /// Invert CW/CCW direction for this tool.
     #[serde(default)]
     pub invert: bool,
-    /// Optional method override (e.g. zoom: "scroll" | "keys", volume: "uinput" | "wpctl", brightness: "uinput" | "dbus")
+    /// Optional method override (e.g. zoom: "pinch" | "scroll" | "keys", volume: "uinput" | "wpctl", brightness: "uinput" | "dbus")
     #[serde(default)]
     pub method: Option<String>,
-    /// Scroll amount for scroll/zoom scroll mode (default 1 tick = 120 hi-res units)
+    /// Scroll amount for scroll/zoom mode (default 1 tick = 120 hi-res units, or pinch speed multiplier)
     #[serde(default = "default_scroll_amount")]
     pub scroll_amount: i32,
     /// Key chord for clockwise rotation (for kind = "custom")
@@ -101,12 +129,56 @@ pub struct ToolConfig {
     pub click_keys: Vec<String>,
 }
 
+impl ToolConfig {
+    pub fn normalize(&mut self, slot_num: usize) {
+        if self.id.trim().is_empty() {
+            self.id = format!("{}-{}", self.kind.default_icon(), slot_num);
+        }
+        if self.label.trim().is_empty() {
+            self.label = self.kind.default_label().to_string();
+        }
+        if self.icon.trim().is_empty() {
+            self.icon = self.kind.default_icon().to_string();
+        }
+        if self.step_threshold < 1 {
+            self.step_threshold = default_tool_step();
+        }
+        if self.scroll_amount < 1 {
+            self.scroll_amount = 1;
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct SlotOverride {
+    /// 1-based slot number (1 = Tool 1, ..., 6 = Tool 6)
+    pub slot: usize,
+    #[serde(flatten)]
+    pub tool: ToolConfig,
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct AppProfile {
-    /// Substring match (case-insensitive) against active window WM_CLASS or app ID
+    /// Optional human-readable profile name (e.g. "Figma", "Blender")
+    #[serde(default)]
+    pub name: Option<String>,
+    /// Substring match (case-insensitive) against active window WM_CLASS or window/tab title
     pub app_match: String,
+    /// Full wheel tool set for this app (overrides all slots when non-empty)
+    #[serde(default)]
+    pub tools: Vec<ToolConfig>,
+    /// Optional per-slot overrides (1-based slot number) applied on top of default tools
+    #[serde(default)]
+    pub slot_overrides: Vec<SlotOverride>,
+
+    // --- Legacy single-slot Custom tool overrides (kept for backward compatibility) ---
     /// Label shown on the Custom tool slot when this app is focused
+    #[serde(default)]
     pub label: Option<String>,
+    /// Optional icon override for the legacy Custom tool slot
+    #[serde(default)]
+    pub icon: Option<String>,
+    #[serde(default)]
     pub step_threshold: Option<i32>,
     #[serde(default)]
     pub cw_keys: Vec<String>,
@@ -114,6 +186,99 @@ pub struct AppProfile {
     pub ccw_keys: Vec<String>,
     #[serde(default)]
     pub click_keys: Vec<String>,
+}
+
+impl AppProfile {
+    pub fn display_name(&self) -> &str {
+        self.name
+            .as_deref()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(&self.app_match)
+    }
+
+    pub fn normalize(&mut self) {
+        for (i, tool) in self.tools.iter_mut().enumerate() {
+            tool.normalize(i + 1);
+        }
+        for ov in &mut self.slot_overrides {
+            ov.tool.normalize(ov.slot.max(1));
+        }
+    }
+
+    /// Resolve the full list of tools active while this app profile is matched.
+    pub fn resolve_tools(&self, base_tools: &[ToolConfig]) -> Vec<ToolConfig> {
+        // 1. Full 6-tool (or N-tool) app profile override
+        if !self.tools.is_empty() {
+            let mut out = self.tools.clone();
+            for (i, t) in out.iter_mut().enumerate() {
+                t.normalize(i + 1);
+            }
+            return out;
+        }
+
+        // 2. Patch default tools with per-slot overrides
+        let mut resolved = base_tools.to_vec();
+        for ov in &self.slot_overrides {
+            if ov.slot >= 1 && ov.slot <= resolved.len() {
+                let mut patched = ov.tool.clone();
+                patched.normalize(ov.slot);
+                resolved[ov.slot - 1] = patched;
+            }
+        }
+
+        // 3. Backward-compatible single-slot Custom tool override
+        let has_legacy = self.label.is_some()
+            || self.icon.is_some()
+            || self.step_threshold.is_some()
+            || !self.cw_keys.is_empty()
+            || !self.ccw_keys.is_empty()
+            || !self.click_keys.is_empty();
+
+        if has_legacy {
+            if let Some(custom_tool) = resolved.iter_mut().find(|t| t.kind == ToolKind::Custom) {
+                if let Some(ref lbl) = self.label {
+                    if !lbl.trim().is_empty() {
+                        custom_tool.label = lbl.clone();
+                    }
+                }
+                if let Some(ref ic) = self.icon {
+                    if !ic.trim().is_empty() {
+                        custom_tool.icon = ic.clone();
+                    }
+                }
+                if let Some(th) = self.step_threshold {
+                    if th >= 1 {
+                        custom_tool.step_threshold = th;
+                    }
+                }
+                if !self.cw_keys.is_empty() {
+                    custom_tool.cw_keys = self.cw_keys.clone();
+                }
+                if !self.ccw_keys.is_empty() {
+                    custom_tool.ccw_keys = self.ccw_keys.clone();
+                }
+                if !self.click_keys.is_empty() {
+                    custom_tool.click_keys = self.click_keys.clone();
+                }
+            }
+        }
+
+        resolved
+    }
+}
+
+impl Config {
+    pub fn normalize(&mut self) {
+        if self.tools.is_empty() {
+            self.tools = Config::default().tools;
+        }
+        for (i, tool) in self.tools.iter_mut().enumerate() {
+            tool.normalize(i + 1);
+        }
+        for prof in &mut self.app_profiles {
+            prof.normalize();
+        }
+    }
 }
 
 fn default_tool_step() -> i32 {
@@ -143,7 +308,7 @@ impl Default for BehaviorConfig {
             menu_step_threshold: 400,
             open_on_hold_rotate: true,
             menu_mode: MenuMode::Hybrid,
-            menu_idle_timeout_ms: 4000,
+            menu_idle_timeout_ms: 2000,
             invert_menu_rotation: false,
             persist_active_tool: true,
         }
@@ -187,7 +352,7 @@ impl Default for Config {
                     label: "Zoom".into(),
                     icon: "zoom".into(),
                     kind: ToolKind::Zoom,
-                    step_threshold: 200,
+                    step_threshold: 100,
                     invert: false,
                     method: Some("scroll".into()),
                     scroll_amount: 1,
@@ -291,8 +456,8 @@ pub fn load_or_create_config(explicit_path: Option<&Path>) -> Config {
                 Ok(mut cfg) => {
                     if cfg.tools.is_empty() {
                         eprintln!("[config] Warning: no tools defined, falling back to defaults");
-                        cfg.tools = Config::default().tools;
                     }
+                    cfg.normalize();
                     eprintln!("[config] Loaded {}", path.display());
                     return cfg;
                 }
@@ -315,15 +480,32 @@ pub fn load_or_create_config(explicit_path: Option<&Path>) -> Config {
     }
 
     let cfg = Config::default();
-    if let Some(parent) = path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    if let Ok(serialized) = toml::to_string_pretty(&cfg) {
-        if fs::write(&path, serialized).is_ok() {
-            eprintln!("[config] Created default config at {}", path.display());
-        }
+    if let Err(err) = save_config_atomic(&path, &cfg) {
+        eprintln!(
+            "[config] Could not create default config at {}: {err}",
+            path.display()
+        );
+    } else {
+        eprintln!("[config] Created default config at {}", path.display());
     }
     cfg
+}
+
+pub fn save_config_atomic(path: &Path, cfg: &Config) -> io::Result<()> {
+    let mut normalized = cfg.clone();
+    normalized.normalize();
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let body = toml::to_string_pretty(&normalized)
+        .map_err(|e| io::Error::new(io::ErrorKind::InvalidData, e.to_string()))?;
+    let content = format!(
+        "# Linux Wheel Configuration\n# Edited automatically by linux-wheel-settings or manually.\n# Changes are reloaded automatically by linux-wheel-daemon.\n\n{body}"
+    );
+    let tmp_path = path.with_extension("toml.tmp");
+    fs::write(&tmp_path, content)?;
+    fs::rename(&tmp_path, path)?;
+    Ok(())
 }
 
 #[derive(Debug, Serialize, Deserialize)]

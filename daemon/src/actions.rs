@@ -1,4 +1,4 @@
-use crate::config::{AppProfile, ToolConfig, ToolKind};
+use crate::config::{ToolConfig, ToolKind};
 use evdev::uinput::{VirtualDevice, VirtualDeviceBuilder};
 use evdev::{
     AbsInfo, AbsoluteAxisType, AttributeSet, EventType, InputEvent, Key, PropType,
@@ -191,12 +191,7 @@ impl ActionExecutor {
         self.last_pinch_emit = None;
     }
 
-    pub fn perform_rotate(
-        &mut self,
-        tool: &ToolConfig,
-        clockwise: bool,
-        app_profile: Option<&AppProfile>,
-    ) {
+    pub fn perform_rotate(&mut self, tool: &ToolConfig, clockwise: bool) {
         let dir_cw = if tool.invert { !clockwise } else { clockwise };
 
         match tool.kind {
@@ -276,17 +271,7 @@ impl ActionExecutor {
                 }
             }
             ToolKind::Custom => {
-                let key_names = if let Some(prof) = app_profile {
-                    if dir_cw && !prof.cw_keys.is_empty() {
-                        &prof.cw_keys
-                    } else if !dir_cw && !prof.ccw_keys.is_empty() {
-                        &prof.ccw_keys
-                    } else if dir_cw {
-                        &tool.cw_keys
-                    } else {
-                        &tool.ccw_keys
-                    }
-                } else if dir_cw {
+                let key_names = if dir_cw {
                     &tool.cw_keys
                 } else {
                     &tool.ccw_keys
@@ -300,21 +285,9 @@ impl ActionExecutor {
         }
     }
 
-    pub fn perform_click(&mut self, tool: &ToolConfig, app_profile: Option<&AppProfile>) {
+    pub fn perform_click(&mut self, tool: &ToolConfig) {
         self.end_pinch();
         // Explicit click override takes precedence
-        if tool.kind == ToolKind::Custom {
-            let names = app_profile
-                .filter(|p| !p.click_keys.is_empty())
-                .map(|p| &p.click_keys)
-                .unwrap_or(&tool.click_keys);
-            let keys = parse_key_list(names);
-            if !keys.is_empty() {
-                self.tap_chord(&keys);
-            }
-            return;
-        }
-
         if !tool.click_keys.is_empty() {
             let keys = parse_key_list(&tool.click_keys);
             if !keys.is_empty() {
@@ -536,7 +509,15 @@ pub fn parse_key_name(raw: &str) -> Option<Key> {
         "SLASH" | "/" => Key::KEY_SLASH,
         "BACKSLASH" | "\\" => Key::KEY_BACKSLASH,
         "SEMICOLON" | ";" => Key::KEY_SEMICOLON,
+        "APOSTROPHE" | "'" => Key::KEY_APOSTROPHE,
         "GRAVE" | "`" => Key::KEY_GRAVE,
+        "KPPLUS" => Key::KEY_KPPLUS,
+        "KPMINUS" => Key::KEY_KPMINUS,
+        "CAPSLOCK" => Key::KEY_CAPSLOCK,
+        "SYSRQ" | "PRINTSCREEN" => Key::KEY_SYSRQ,
+        "COMPOSE" | "MENU" => Key::KEY_COMPOSE,
+        "BACK" => Key::KEY_BACK,
+        "FORWARD" => Key::KEY_FORWARD,
 
         "0" => Key::KEY_0,
         "1" => Key::KEY_1,

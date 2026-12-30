@@ -1,10 +1,9 @@
-use crate::config::ToolKind;
 use crate::state::WheelStateMachine;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::{UnixListener, UnixStream};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -24,6 +23,8 @@ pub struct UiStateMessage {
     pub active_index: usize,
     pub highlighted_index: usize,
     pub active_app: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_profile: Option<String>,
     pub tools: Vec<UiToolItem>,
 }
 
@@ -35,27 +36,20 @@ pub enum IncomingUiMessage {
         #[serde(default)]
         title: String,
     },
+    Reload,
 }
 
 pub fn build_ui_state(sm: &WheelStateMachine) -> UiStateMessage {
-    let app_profile = sm.matching_app_profile();
+    let active_profile = sm
+        .matching_app_profile()
+        .map(|p| p.display_name().to_string());
     let tools = sm
-        .config
-        .tools
-        .iter()
-        .map(|t| {
-            let label = if t.kind == ToolKind::Custom {
-                app_profile
-                    .and_then(|p| p.label.clone())
-                    .unwrap_or_else(|| t.label.clone())
-            } else {
-                t.label.clone()
-            };
-            UiToolItem {
-                id: t.id.clone(),
-                label,
-                icon: t.icon.clone(),
-            }
+        .effective_tools()
+        .into_iter()
+        .map(|t| UiToolItem {
+            id: t.id,
+            label: t.label,
+            icon: t.icon,
         })
         .collect();
 
@@ -65,7 +59,16 @@ pub fn build_ui_state(sm: &WheelStateMachine) -> UiStateMessage {
         active_index: sm.active_index,
         highlighted_index: sm.highlighted_index,
         active_app: sm.active_app.clone(),
+        active_profile,
         tools,
+    }
+}
+
+/// Best-effort ping to a running daemon to immediately reload config.toml.
+pub fn notify_daemon_reload(socket_path: &Path) {
+    if let Ok(mut stream) = UnixStream::connect(socket_path) {
+        let _ = stream.write_all(b"{\"type\":\"reload\"}\n");
+        let _ = stream.flush();
     }
 }
 
