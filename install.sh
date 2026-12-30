@@ -3,11 +3,52 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 BIN_DIR="$HOME/.local/bin"
+DATA_DIR="$HOME/.local/share/linux-wheel"
 APP_DIR="$HOME/.local/share/applications"
 ICON_DIR="$HOME/.local/share/icons/hicolor/scalable/apps"
 EXT_DEST="$HOME/.local/share/gnome-shell/extensions/linux-wheel@local"
 SERVICE_DIR="$HOME/.config/systemd/user"
 CONFIG_FILE="$HOME/.config/linux-wheel/config.toml"
+
+FORCE_GNOME=""
+for arg in "$@"; do
+  case "$arg" in
+    --gnome) FORCE_GNOME="yes" ;;
+    --no-gnome) FORCE_GNOME="no" ;;
+    -h|--help)
+      echo "Usage: ./install.sh [--gnome | --no-gnome]"
+      echo "  --gnome     Force installing the GNOME Shell Extension"
+      echo "  --no-gnome  Skip installing the GNOME Shell Extension"
+      exit 0
+      ;;
+  esac
+done
+
+detect_desktop() {
+  local cur="${XDG_CURRENT_DESKTOP:-}:${DESKTOP_SESSION:-}"
+  local lc="${cur,,}"
+  if [[ "$lc" == *"gnome"* ]]; then
+    echo "gnome"
+  elif [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" || "$lc" == *"hyprland"* ]]; then
+    echo "hyprland"
+  elif [[ -n "${SWAYSOCK:-}" || "$lc" == *"sway"* ]]; then
+    echo "sway"
+  elif [[ "$lc" == *"kde"* || "$lc" == *"plasma"* ]]; then
+    echo "kde"
+  else
+    echo "other"
+  fi
+}
+
+DESKTOP="$(detect_desktop)"
+INSTALL_GNOME_EXT=false
+if [[ "$FORCE_GNOME" == "yes" ]]; then
+  INSTALL_GNOME_EXT=true
+elif [[ "$FORCE_GNOME" == "no" ]]; then
+  INSTALL_GNOME_EXT=false
+elif [[ "$DESKTOP" == "gnome" || -d "$EXT_DEST" ]]; then
+  INSTALL_GNOME_EXT=true
+fi
 
 # Detect fresh install vs update
 IS_UPDATE=false
@@ -28,21 +69,22 @@ dir_checksum() {
 OLD_EXT_HASH="$(dir_checksum "$EXT_DEST")"
 
 if $IS_UPDATE; then
-  echo "Detected existing Linux Wheel installation -> running UPDATE mode."
+  echo "Detected existing Linux Wheel installation (desktop: $DESKTOP) -> running UPDATE mode."
 else
-  echo "No existing installation found -> running FRESH INSTALL mode."
+  echo "No existing installation found (desktop: $DESKTOP) -> running FRESH INSTALL mode."
 fi
 echo ""
 
 echo "[1/5] Building linux-wheel-daemon (release)..."
 cargo build --release --manifest-path "$ROOT_DIR/daemon/Cargo.toml"
 
-echo "[2/5] Installing daemon, Settings app, desktop entry & icon..."
-mkdir -p "$BIN_DIR" "$APP_DIR" "$ICON_DIR"
+echo "[2/5] Installing daemon, shared renderer, Settings app, desktop entry & icon..."
+mkdir -p "$BIN_DIR" "$DATA_DIR" "$APP_DIR" "$ICON_DIR"
 install -m 755 "$ROOT_DIR/daemon/target/release/linux-wheel-daemon" "$BIN_DIR/linux-wheel-daemon"
 install -m 755 "$ROOT_DIR/ui-settings/wheel-settings.js" "$BIN_DIR/linux-wheel-settings"
+cp "$ROOT_DIR/shared/wheelRenderer.js" "$DATA_DIR/wheelRenderer.js"
 
-# Use absolute Exec= path so GNOME Shell always shows the app even if ~/.local/bin is not in systemd PATH
+# Use absolute Exec= path so application launchers work even if ~/.local/bin is not in systemd PATH
 rm -f "$APP_DIR/linux-wheel-settings.desktop"
 sed "s|^Exec=.*|Exec=$BIN_DIR/linux-wheel-settings|" \
   "$ROOT_DIR/ui-settings/dev.linuxwheel.Settings.desktop" \
@@ -65,23 +107,30 @@ else
   echo "      Preserved existing $CONFIG_FILE"
 fi
 
-echo "[4/5] Installing GNOME Shell Extension..."
-mkdir -p "$EXT_DEST"
-cp "$ROOT_DIR/gnome-extension/linux-wheel@local/"* "$EXT_DEST/"
-NEW_EXT_HASH="$(dir_checksum "$EXT_DEST")"
 EXT_CHANGED=false
-if [[ "$OLD_EXT_HASH" != "$NEW_EXT_HASH" ]]; then
-  EXT_CHANGED=true
+if $INSTALL_GNOME_EXT; then
+  echo "[4/5] Installing GNOME Shell Extension..."
+  mkdir -p "$EXT_DEST"
+  cp "$ROOT_DIR/gnome-extension/linux-wheel@local/"* "$EXT_DEST/"
+  cp "$ROOT_DIR/shared/wheelRenderer.js" "$EXT_DEST/wheelRenderer.js"
+  NEW_EXT_HASH="$(dir_checksum "$EXT_DEST")"
+  if [[ "$OLD_EXT_HASH" != "$NEW_EXT_HASH" ]]; then
+    EXT_CHANGED=true
+  fi
+else
+  echo "[4/5] Skipping GNOME Shell Extension (detected desktop: $DESKTOP)."
 fi
 
 echo "[5/5] Installing systemd user service..."
 mkdir -p "$SERVICE_DIR"
 cp "$ROOT_DIR/systemd/linux-wheel.service" "$SERVICE_DIR/linux-wheel.service"
-systemctl --user daemon-reload
+if command -v systemctl >/dev/null 2>&1; then
+  systemctl --user daemon-reload 2>/dev/null || true
+fi
 
 echo ""
 if $IS_UPDATE; then
-  if systemctl --user is-active --quiet linux-wheel.service 2>/dev/null; then
+  if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet linux-wheel.service 2>/dev/null; then
     echo "Restarting running linux-wheel.service..."
     systemctl --user restart linux-wheel.service
     echo "✓ Update complete! Daemon restarted and Settings app updated."
@@ -89,20 +138,27 @@ if $IS_UPDATE; then
     echo "✓ Update complete! Start the daemon with:"
     echo "  systemctl --user enable --now linux-wheel.service"
   fi
-  if $EXT_CHANGED; then
-    echo "Note: GNOME Shell Extension files were updated. Log out and log back in once to load the new overlay."
-  else
-    echo "✓ GNOME Shell Extension files unchanged — no log out needed."
+  if $INSTALL_GNOME_EXT; then
+    if $EXT_CHANGED; then
+      echo "Note: GNOME Shell Extension files were updated. Log out and log back in once to load the new overlay."
+    else
+      echo "✓ GNOME Shell Extension files unchanged — no log out needed."
+    fi
   fi
 else
   echo "✓ Fresh installation complete! Next steps:"
   echo "  1. Start the background daemon:"
   echo "     systemctl --user enable --now linux-wheel.service"
-  echo "  2. Open the visual Settings app (Windows 11 Wheel style):"
-  echo "     Search 'Linux Wheel Settings' in GNOME App Grid (or run: $BIN_DIR/linux-wheel-settings)"
-  echo "  3. Instant visual preview (no log out needed):"
+  echo "  2. Open the visual Settings app:"
+  echo "     Search 'Linux Wheel Settings' in your app launcher (or run: $BIN_DIR/linux-wheel-settings)"
+  echo "  3. Standalone GTK4 wheel preview (works on any desktop):"
   echo "     gjs -m \"$ROOT_DIR/ui-preview/wheel-preview.js\""
-  echo "  4. Enable the native GNOME Shell Extension (zero focus stealing, works over fullscreen):"
-  echo "     Log out and log back in once, then run:"
-  echo "     gnome-extensions enable linux-wheel@local"
+  if $INSTALL_GNOME_EXT; then
+    echo "  4. Enable the native GNOME Shell Extension (zero focus stealing, works over fullscreen):"
+    echo "     Log out and log back in once, then run:"
+    echo "     gnome-extensions enable linux-wheel@local"
+  else
+    echo "  4. Test without physical knob hardware using built-in simulation:"
+    echo "     linux-wheel-daemon --sim open && linux-wheel-daemon --sim next"
+  fi
 fi
