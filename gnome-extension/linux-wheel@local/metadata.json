@@ -1,0 +1,15 @@
+{
+  "uuid": "linux-wheel@local",
+  "name": "Linux Wheel Overlay",
+  "description": "Windows 11 Surface Dial style radial wheel overlay for rotary knobs on GNOME Wayland",
+  "shell-version": [
+    "45",
+    "46",
+    "47",
+    "48",
+    "49",
+    "50",
+    "51"
+  ],
+  "version": 1
+}

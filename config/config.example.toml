@@ -1,0 +1,133 @@
+# Linux Wheel Configuration
+# Copy this file to: ~/.config/linux-wheel/config.toml
+# Changes are automatically reloaded by the daemon (~1s while idle).
+
+[device]
+# Default filter for Dareu Flex 75 (USB 2.4G Receiver System Multi Axis).
+# To use with any other BTN_0 + REL_DIAL device (e.g. Surface Dial), comment out
+# vendor_id, product_id, and name_contains to auto-match the first compatible dial.
+vendor_id = 0x260d
+product_id = 0x0042
+name_contains = "System Multi Axis"
+
+# Exclusively grab the dial device so raw BTN_0 presses are not treated as stray desktop clicks.
+grab_device = true
+
+# Polling interval (ms) while waiting for the dial device to connect or reconnect after sleep/unplug.
+reconnect_interval_ms = 1000
+
+[behavior]
+# How long (ms) BTN_0 must be held before opening the radial wheel (Mode 1: hybrid/hold/toggle).
+# Lower = faster popup (e.g. 0 = instant on press, 120-180 = snappy, 250-350 = relaxed).
+hold_threshold_ms = 180
+
+# Accumulated REL_DIAL units required to advance 1 slot in the radial wheel.
+# Dareu Flex 75 emits ±100 per raw tick; 400 prevents accidental ±100 press wobble from shifting tools.
+menu_step_threshold = 400
+
+# If true, pressing and immediately rotating past menu_step_threshold opens the wheel without waiting.
+open_on_hold_rotate = true
+
+# Wheel menu interaction mode:
+# - "hybrid" (Mode 1 — Windows 11 Surface Dial style, default):
+#     * Hold + Rotate + Release        -> confirms highlighted tool & closes immediately
+#     * Hold + Release (no rotation)   -> stays open; rotate freely, then click once to confirm
+#     * Short click (wheel closed)     -> triggers active tool's click action (Mute, Reset Zoom, etc.)
+# - "click"  (Mode 2 — Tap-to-open / Tap-to-confirm):
+#     * Single click                   -> opens the wheel immediately (no holding required)
+#     * Rotate                         -> highlights desired tool
+#     * Single click again             -> switches active tool & closes wheel
+# - "hold"   : Hold + Rotate + Release always confirms & closes on release.
+# - "toggle" : Hold to open, release, rotate freely, short click to confirm & close.
+menu_mode = "hybrid"
+
+# Auto-close timeout (ms) when the wheel is left open without BTN_0 held (0 = disabled).
+menu_idle_timeout_ms = 4000
+
+# Invert clockwise / counter-clockwise menu navigation direction.
+invert_menu_rotation = false
+
+# Remember the last selected tool across daemon restarts.
+persist_active_tool = true
+
+# ==============================================================================
+# Default 6 Tools (arranged clockwise starting at 9 o'clock / left)
+# ==============================================================================
+
+[[tools]]
+id = "volume"
+label = "Volume"
+icon = "volume"
+kind = "volume"
+step_threshold = 200
+# "uinput" (sends KEY_VOLUMEUP/DOWN/MUTE -> triggers native GNOME OSD) or "wpctl"
+method = "uinput"
+
+[[tools]]
+id = "scroll"
+label = "Scroll"
+icon = "scroll"
+kind = "scroll"
+step_threshold = 100
+scroll_amount = 1
+# Set to true for natural / reversed scrolling
+invert = false
+
+[[tools]]
+id = "zoom"
+label = "Zoom"
+icon = "zoom"
+kind = "zoom"
+step_threshold = 200
+# "scroll" (Ctrl + Scroll, works across browsers/Figma/PDFs) or "keys" (Ctrl + +/-)
+method = "scroll"
+scroll_amount = 1
+
+[[tools]]
+id = "undo"
+label = "Undo"
+icon = "undo"
+kind = "undo"
+step_threshold = 300
+
+[[tools]]
+id = "brightness"
+label = "Brightness"
+icon = "brightness"
+kind = "brightness"
+step_threshold = 200
+# "uinput" (sends KEY_BRIGHTNESSUP/DOWN -> triggers native GNOME OSD) or "dbus" (GNOME Power)
+method = "uinput"
+
+[[tools]]
+id = "custom"
+label = "Custom"
+icon = "custom"
+kind = "custom"
+step_threshold = 300
+# Default: switch tabs (Ctrl+Tab / Ctrl+Shift+Tab), short click: Play/Pause.
+# Supported key names: CTRL, SHIFT, ALT, SUPER, TAB, ENTER, ESC, SPACE, UP/DOWN/LEFT/RIGHT,
+# A-Z, 0-9, F1-F12, PLAYPAUSE, NEXTSONG, PREVIOUSSONG, VOLUMEUP, VOLUMEDOWN, MUTE, etc.
+cw_keys = ["LEFTCTRL", "TAB"]
+ccw_keys = ["LEFTCTRL", "LEFTSHIFT", "TAB"]
+click_keys = ["PLAYPAUSE"]
+
+# ==============================================================================
+# Optional: Per-Application Custom Tool Profiles (requires GNOME Shell Extension)
+# ==============================================================================
+
+# [[app_profiles]]
+# app_match = "firefox"
+# label = "Tabs"
+# step_threshold = 300
+# cw_keys = ["LEFTCTRL", "TAB"]
+# ccw_keys = ["LEFTCTRL", "LEFTSHIFT", "TAB"]
+# click_keys = ["LEFTCTRL", "W"]
+
+# [[app_profiles]]
+# app_match = "code"
+# label = "Editor"
+# step_threshold = 300
+# cw_keys = ["LEFTCTRL", "PAGEDOWN"]
+# ccw_keys = ["LEFTCTRL", "PAGEUP"]
+# click_keys = ["LEFTCTRL", "P"]

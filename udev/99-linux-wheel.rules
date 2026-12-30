@@ -1,0 +1,9 @@
+# Optional udev rule for Linux distributions that do not grant members of the
+# 'input' group read/write access to /dev/uinput by default.
+#
+# Install with:
+#   sudo usermod -aG input "$USER"
+#   sudo cp udev/99-linux-wheel.rules /etc/udev/rules.d/
+#   sudo udevadm control --reload-rules && sudo udevadm trigger
+
+KERNEL=="uinput", GROUP="input", MODE="0660", OPTIONS+="static_node=uinput"

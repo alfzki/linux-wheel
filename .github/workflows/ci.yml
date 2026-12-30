@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  rust:
+    name: Rust Daemon (fmt, clippy, test, build)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+
+      - name: Check formatting
+        run: cargo fmt --manifest-path daemon/Cargo.toml -- --check
+
+      - name: Run clippy
+        run: cargo clippy --manifest-path daemon/Cargo.toml --all-targets -- -D warnings
+
+      - name: Run unit tests
+        run: cargo test --manifest-path daemon/Cargo.toml
+
+      - name: Build release binary
+        run: cargo build --release --manifest-path daemon/Cargo.toml
+
+  ui:
+    name: GNOME Extension & Preview UI Checks
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check JavaScript syntax
+        run: |
+          node --check gnome-extension/linux-wheel@local/extension.js
+          node --check gnome-extension/linux-wheel@local/wheelOverlay.js
+          node --check ui-preview/wheel-preview.js
+
+      - name: Validate GNOME extension metadata.json
+        run: |
+          node -e "
+            const fs = require('fs');
+            const m = JSON.parse(fs.readFileSync('gnome-extension/linux-wheel@local/metadata.json', 'utf8'));
+            if (!m.uuid || !Array.isArray(m['shell-version']) || m['shell-version'].length === 0) {
+              throw new Error('Invalid metadata.json');
+            }
+            console.log('Validated extension:', m.uuid, 'GNOME', m['shell-version'].join(','));
+          "

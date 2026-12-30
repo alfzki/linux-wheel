@@ -1,0 +1,12 @@
+[Unit]
+Description=Linux Wheel Radial Controller Daemon
+After=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/linux-wheel-daemon
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target
