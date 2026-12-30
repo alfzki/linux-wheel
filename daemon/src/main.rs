@@ -129,7 +129,9 @@ fn main() {
                 &ipc_server,
             );
 
-            let timeout_ms: libc::c_int = if sm.needs_fast_tick() || executor.is_pinch_active() {
+            let timeout_ms: libc::c_int = if executor.is_pinch_active() {
+                8
+            } else if sm.needs_fast_tick() {
                 10
             } else {
                 150

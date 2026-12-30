@@ -78,7 +78,8 @@ id = "zoom"
 label = "Zoom"
 icon = "zoom"
 kind = "zoom"
-step_threshold = 200
+# Use 100 for silky-smooth "pinch" zoom, or 200 for stepped "scroll"/"keys" zoom.
+step_threshold = 100
 # Zoom method:
 # - "pinch"  : Smooth two-finger touchpad pinch-to-zoom (optical/viewport zoom via virtual touchpad)
 # - "scroll" : Ctrl + Scroll (cursor-centered zoom; percentage zoom in browsers, canvas zoom in Figma/GIMP)
