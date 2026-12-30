@@ -1,16 +1,41 @@
 #!/usr/bin/env -S gjs -m
-// Instant GTK4 preview overlay for testing Linux Wheel without logging out of GNOME.
-// For daily use (zero focus stealing + fullscreen overlay + per-app detection),
-// enable the native GNOME Shell Extension in gnome-extension/linux-wheel@local/.
+// Standalone GTK4 preview overlay for testing Linux Wheel on any desktop environment.
+// On GNOME Wayland, enable the native GNOME Shell Extension for zero focus stealing
+// and fullscreen overlay support.
 
 import Gtk from 'gi://Gtk?version=4.0';
 import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
-import {
-    WHEEL_SIZE,
-    drawWheel,
-} from '../gnome-extension/linux-wheel@local/wheelRenderer.js';
+
+async function loadRenderer() {
+    const scriptDir = GLib.path_get_dirname(
+        Gio.File.new_for_uri(import.meta.url).get_path()
+    );
+    const candidates = [
+        GLib.build_filenamev([scriptDir, '..', 'shared', 'wheelRenderer.js']),
+        GLib.build_filenamev([
+            GLib.get_user_data_dir(),
+            'linux-wheel',
+            'wheelRenderer.js',
+        ]),
+        GLib.build_filenamev([
+            scriptDir,
+            '..',
+            'gnome-extension',
+            'linux-wheel@local',
+            'wheelRenderer.js',
+        ]),
+    ];
+    for (const p of candidates) {
+        if (GLib.file_test(p, GLib.FileTest.IS_REGULAR)) {
+            return await import(Gio.File.new_for_path(p).get_uri());
+        }
+    }
+    throw new Error('Could not locate wheelRenderer.js');
+}
+
+const { WHEEL_SIZE, drawWheel } = await loadRenderer();
 
 let currentState = {
     visible: false,

@@ -1,6 +1,6 @@
-// Shared Cairo wheel renderer used by:
-// - GNOME Shell Extension (wheelOverlay.js)
-// - Standalone GTK4 Preview (ui-preview/wheel-preview.js)
+// Shared Cairo wheel renderer (canonical source: shared/wheelRenderer.js) used by:
+// - GNOME Shell Extension (gnome-extension/linux-wheel@local/wheelOverlay.js)
+// - Standalone GTK4 Preview / Overlay (ui-preview/wheel-preview.js)
 // - GTK4/Libadwaita Settings GUI (ui-settings/wheel-settings.js)
 //
 // IMPORTANT: Must NOT import Gtk, Gdk, St, or Clutter so it runs safely inside GNOME Shell!
@@ -80,6 +80,95 @@ function _getFileMtime(path) {
     }
 }
 
+const SYMBOLIC_THEMES = [
+    'Adwaita',
+    'AdwaitaLegacy',
+    'breeze-dark',
+    'breeze',
+    'Papirus-Dark',
+    'Papirus',
+    'hicolor',
+];
+
+const SYMBOLIC_CATEGORIES = [
+    'actions',
+    'apps',
+    'categories',
+    'devices',
+    'emblems',
+    'emotes',
+    'legacy',
+    'mimetypes',
+    'places',
+    'status',
+    'ui',
+];
+
+let _cachedSymbolicDirs = null;
+
+function _getSymbolicSearchDirs() {
+    if (_cachedSymbolicDirs) {
+        return _cachedSymbolicDirs;
+    }
+
+    const userIconsRoot = GLib.build_filenamev([GLib.get_user_data_dir(), 'icons']);
+    const baseRoots = [userIconsRoot, '/usr/share/icons', '/usr/local/share/icons'];
+    const dirs = [];
+    const seen = new Set();
+
+    const addDir = (p) => {
+        if (!seen.has(p) && GLib.file_test(p, GLib.FileTest.IS_DIR)) {
+            seen.add(p);
+            dirs.push(p);
+        }
+    };
+
+    for (const base of baseRoots) {
+        if (!GLib.file_test(base, GLib.FileTest.IS_DIR)) continue;
+        for (const theme of SYMBOLIC_THEMES) {
+            const themeDir = GLib.build_filenamev([base, theme]);
+            if (!GLib.file_test(themeDir, GLib.FileTest.IS_DIR)) continue;
+
+            // Layout A (Adwaita / hicolor / GNOME / Freedesktop): <theme>/symbolic/<category>
+            const symRoot = GLib.build_filenamev([themeDir, 'symbolic']);
+            if (GLib.file_test(symRoot, GLib.FileTest.IS_DIR)) {
+                for (const cat of SYMBOLIC_CATEGORIES) {
+                    addDir(GLib.build_filenamev([symRoot, cat]));
+                }
+            }
+
+            // Layout B (KDE Breeze / Papirus): <theme>/<category>/symbolic or <theme>/<category>/22
+            for (const cat of SYMBOLIC_CATEGORIES) {
+                addDir(GLib.build_filenamev([themeDir, cat, 'symbolic']));
+                addDir(GLib.build_filenamev([themeDir, cat, '22']));
+            }
+        }
+    }
+
+    _cachedSymbolicDirs = dirs;
+    return dirs;
+}
+
+export function listSystemSymbolicIcons() {
+    const names = new Set();
+    for (const dirPath of _getSymbolicSearchDirs()) {
+        try {
+            const dir = Gio.File.new_for_path(dirPath);
+            const en = dir.enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
+            let info;
+            while ((info = en.next_file(null)) !== null) {
+                const fname = info.get_name();
+                if (fname.endsWith('-symbolic.svg') && !fname.includes('-rtl')) {
+                    names.add(fname.slice(0, -4));
+                }
+            }
+        } catch (_e) {
+            // ignore unreadable dir
+        }
+    }
+    return Array.from(names).sort();
+}
+
 export function resolveSymbolicIconPath(iconName) {
     const clean = (iconName || '').trim();
     if (!clean) return null;
@@ -87,37 +176,17 @@ export function resolveSymbolicIconPath(iconName) {
         return _symbolicPathCache.get(clean);
     }
 
-    const candidates = clean.endsWith('-symbolic') ? [clean] : [`${clean}-symbolic`, clean];
-    const searchRoots = [
-        GLib.build_filenamev([GLib.get_user_data_dir(), 'icons', 'Adwaita', 'symbolic']),
-        '/usr/share/icons/Adwaita/symbolic',
-        '/usr/share/icons/AdwaitaLegacy/symbolic',
-        '/usr/share/icons/hicolor/symbolic',
-    ];
-    const categories = [
-        'actions',
-        'apps',
-        'categories',
-        'devices',
-        'emblems',
-        'emotes',
-        'legacy',
-        'mimetypes',
-        'places',
-        'status',
-        'ui',
-    ];
+    const base = clean.endsWith('-symbolic') ? clean.slice(0, -9) : clean;
+    const candidates = clean.endsWith('-symbolic')
+        ? [clean, base]
+        : [`${clean}-symbolic`, clean];
 
-    for (const root of searchRoots) {
-        if (!GLib.file_test(root, GLib.FileTest.IS_DIR)) continue;
-        for (const cat of categories) {
-            const dir = GLib.build_filenamev([root, cat]);
-            for (const name of candidates) {
-                const full = GLib.build_filenamev([dir, `${name}.svg`]);
-                if (GLib.file_test(full, GLib.FileTest.IS_REGULAR)) {
-                    _symbolicPathCache.set(clean, full);
-                    return full;
-                }
+    for (const dir of _getSymbolicSearchDirs()) {
+        for (const name of candidates) {
+            const full = GLib.build_filenamev([dir, `${name}.svg`]);
+            if (GLib.file_test(full, GLib.FileTest.IS_REGULAR)) {
+                _symbolicPathCache.set(clean, full);
+                return full;
             }
         }
     }
@@ -250,7 +319,7 @@ function _drawTextGlyph(cr, text, alpha, size) {
     let chosenFont = null;
 
     for (const pt of [15, 13, 11, 9.5, 8]) {
-        const fd = Pango.FontDescription.from_string(`Cantarell Bold ${pt}`);
+        const fd = Pango.FontDescription.from_string(`Sans Bold ${pt}`);
         layout.set_font_description(fd);
         layout.set_text(glyph, -1);
         const [, logical] = layout.get_pixel_extents();
@@ -705,7 +774,7 @@ export function drawCenterLabel(cr, label, cx, cy, innerRadius = INNER_RADIUS) {
     layout.set_height(0);
     layout.set_ellipsize(Pango.EllipsizeMode.NONE);
     for (const pt of [12.5, 11.5, 10.5, 9.8, 9.2]) {
-        const fd = Pango.FontDescription.from_string(`Cantarell ${pt}`);
+        const fd = Pango.FontDescription.from_string(`Sans ${pt}`);
         layout.set_font_description(fd);
         const [, logical] = layout.get_pixel_extents();
         if (logical.width <= singleMaxW && logical.height <= multiMaxH) {
@@ -722,7 +791,7 @@ export function drawCenterLabel(cr, label, cx, cy, innerRadius = INNER_RADIUS) {
         layout.set_ellipsize(Pango.EllipsizeMode.END);
 
         for (const pt of [10.2, 9.5, 8.8, 8.2]) {
-            const fd = Pango.FontDescription.from_string(`Cantarell ${pt}`);
+            const fd = Pango.FontDescription.from_string(`Sans ${pt}`);
             layout.set_font_description(fd);
             const [, logical] = layout.get_pixel_extents();
             if (!layout.is_ellipsized() && logical.width <= multiMaxW && logical.height <= multiMaxH) {
@@ -734,7 +803,7 @@ export function drawCenterLabel(cr, label, cx, cy, innerRadius = INNER_RADIUS) {
 
     // Stage 3: Guaranteed bounded 2-line ellipsized fallback for extreme names
     if (!fitted) {
-        const fd = Pango.FontDescription.from_string('Cantarell 8.2');
+        const fd = Pango.FontDescription.from_string('Sans 8.2');
         layout.set_font_description(fd);
         layout.set_width(multiMaxW * Pango.SCALE);
         layout.set_wrap(Pango.WrapMode.WORD_CHAR);

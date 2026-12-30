@@ -9,12 +9,18 @@ import Gdk from 'gi://Gdk?version=4.0';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 
-// Dynamically load shared Cairo renderer from either repo tree or installed extension directory.
+// Dynamically load shared Cairo renderer from repo tree or installed data directory.
 async function loadRenderer() {
     const scriptDir = GLib.path_get_dirname(
         Gio.File.new_for_uri(import.meta.url).get_path()
     );
     const candidates = [
+        GLib.build_filenamev([scriptDir, '..', 'shared', 'wheelRenderer.js']),
+        GLib.build_filenamev([
+            GLib.get_user_data_dir(),
+            'linux-wheel',
+            'wheelRenderer.js',
+        ]),
         GLib.build_filenamev([
             scriptDir,
             '..',
@@ -45,6 +51,7 @@ const {
     drawToolIcon,
     drawCenterLabel,
     hitTestWheelSlot,
+    listSystemSymbolicIcons: listRendererSymbolicIcons,
 } = Renderer;
 
 // ============================================================================
@@ -96,6 +103,7 @@ const VOLUME_METHODS = [
 
 const BRIGHTNESS_METHODS = [
     { id: 'uinput', label: 'Brightness Keys (OSD)' },
+    { id: 'brightnessctl', label: 'Backlight (brightnessctl)' },
     { id: 'dbus', label: 'GNOME Power D-Bus' },
 ];
 
@@ -326,27 +334,9 @@ function saveConfigViaDaemon(cfg) {
 let _cachedSymbolicIcons = null;
 function listSystemSymbolicIcons() {
     if (_cachedSymbolicIcons) return _cachedSymbolicIcons;
-    const names = new Set();
-    const root = '/usr/share/icons/Adwaita/symbolic';
-    const cats = ['actions', 'apps', 'devices', 'places', 'status', 'ui'];
-    for (const cat of cats) {
-        const dirPath = GLib.build_filenamev([root, cat]);
-        if (!GLib.file_test(dirPath, GLib.FileTest.IS_DIR)) continue;
-        try {
-            const dir = Gio.File.new_for_path(dirPath);
-            const en = dir.enumerate_children('standard::name', Gio.FileQueryInfoFlags.NONE, null);
-            let info;
-            while ((info = en.next_file(null)) !== null) {
-                const fname = info.get_name();
-                if (fname.endsWith('-symbolic.svg') && !fname.includes('-rtl')) {
-                    names.add(fname.slice(0, -4));
-                }
-            }
-        } catch (_e) {
-            // ignore unreadable dir
-        }
-    }
-    _cachedSymbolicIcons = Array.from(names).sort();
+    _cachedSymbolicIcons = typeof listRendererSymbolicIcons === 'function'
+        ? listRendererSymbolicIcons()
+        : [];
     return _cachedSymbolicIcons;
 }
 
@@ -496,8 +486,14 @@ function summarizeTool(tool) {
         }
         case 'undo':
             return `${tool.label} • Ctrl+Z / Ctrl+Shift+Z`;
-        case 'brightness':
-            return `${tool.label} • ${tool.method === 'dbus' ? 'GNOME D-Bus' : 'Brightness Keys'}`;
+        case 'brightness': {
+            const m = tool.method === 'brightnessctl'
+                ? 'brightnessctl'
+                : tool.method === 'dbus'
+                    ? 'GNOME D-Bus'
+                    : 'Brightness Keys';
+            return `${tool.label} • ${m}`;
+        }
         case 'custom': {
             const cw = formatKeysHuman(tool.cw_keys);
             const ccw = formatKeysHuman(tool.ccw_keys);
@@ -740,7 +736,7 @@ function openToolEditorDialog(parentWin, slotIndex, originalTool, onSave) {
             ? draft.icon.slice(7)
             : '';
     const symSearch = new Gtk.SearchEntry({
-        placeholder_text: 'Search Adwaita icons (e.g. play, camera, edit, folder, brush)...',
+        placeholder_text: 'Search system icons (e.g. play, camera, edit, folder, brush)...',
         text: initialSym,
     });
     symBox.append(symSearch);
