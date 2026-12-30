@@ -1,0 +1,52 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <defs>
+    <radialGradient id="bgDisc" cx="50%" cy="42%" r="58%">
+      <stop offset="0%" stop-color="#22242a"/>
+      <stop offset="100%" stop-color="#0f1014"/>
+    </radialGradient>
+    <radialGradient id="hubGrad" cx="50%" cy="35%" r="65%">
+      <stop offset="0%" stop-color="#353842"/>
+      <stop offset="100%" stop-color="#22242b"/>
+    </radialGradient>
+    <linearGradient id="accentArc" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#66d4ff"/>
+      <stop offset="100%" stop-color="#2ca8f5"/>
+    </linearGradient>
+    <filter id="softShadow" x="-15%" y="-15%" width="130%" height="130%">
+      <feDropShadow dx="0" dy="4" stdDeviation="4" flood-color="#000000" flood-opacity="0.38"/>
+    </filter>
+  </defs>
+
+  <!-- Outer Radial Wheel Disc -->
+  <circle cx="64" cy="64" r="56" fill="url(#bgDisc)" stroke="#ffffff" stroke-opacity="0.14" stroke-width="2" filter="url(#softShadow)"/>
+
+  <!-- Highlighted Active Wedge (exact 60-deg slot centered at 9 o'clock) -->
+  <path d="M 17.24 91 A 54 54 0 0 1 17.24 37 L 41.48 51 A 26 26 0 0 0 41.48 77 Z"
+        fill="#4cc2ff" fill-opacity="0.18"/>
+
+  <!-- Signature Windows 11 / Linux Wheel Blue Rim Arc (left wedge, 150deg to 210deg) -->
+  <path d="M 18.8 90.1 A 52.2 52.2 0 0 1 18.8 37.9"
+        fill="none" stroke="url(#accentArc)" stroke-width="6.5" stroke-linecap="round"/>
+
+  <!-- Subtle 6-slot radial ticks/dots representing the 6 tools around the ring -->
+  <!-- Slot 1 (9 o'clock - active, bright) -->
+  <circle cx="24" cy="64" r="4.5" fill="#ffffff"/>
+  <!-- Slot 2 (11 o'clock) -->
+  <circle cx="44" cy="29.4" r="3.6" fill="#ffffff" fill-opacity="0.72"/>
+  <!-- Slot 3 (1 o'clock) -->
+  <circle cx="84" cy="29.4" r="3.6" fill="#ffffff" fill-opacity="0.72"/>
+  <!-- Slot 4 (3 o'clock) -->
+  <circle cx="104" cy="64" r="3.6" fill="#ffffff" fill-opacity="0.72"/>
+  <!-- Slot 5 (5 o'clock) -->
+  <circle cx="84" cy="98.6" r="3.6" fill="#ffffff" fill-opacity="0.72"/>
+  <!-- Slot 6 (7 o'clock) -->
+  <circle cx="44" cy="98.6" r="3.6" fill="#ffffff" fill-opacity="0.72"/>
+
+  <!-- Inner Hub Circle -->
+  <circle cx="64" cy="64" r="26" fill="url(#hubGrad)" stroke="#ffffff" stroke-opacity="0.16" stroke-width="1.8"/>
+
+  <!-- Center Rotary Knob Accent Ring -->
+  <circle cx="64" cy="64" r="10.5" fill="none" stroke="#66d4ff" stroke-width="2.6" stroke-opacity="0.92"/>
+  <circle cx="64" cy="64" r="3.2" fill="#ffffff" fill-opacity="0.95"/>
+</svg>

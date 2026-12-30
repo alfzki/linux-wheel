@@ -12,8 +12,12 @@ if command -v gnome-extensions >/dev/null 2>&1; then
 fi
 rm -rf "$HOME/.local/share/gnome-shell/extensions/linux-wheel@local"
 
-echo "[3/4] Removing daemon binary..."
+echo "[3/4] Removing daemon, Settings app, and desktop entry..."
 rm -f "$HOME/.local/bin/linux-wheel-daemon"
+rm -f "$HOME/.local/bin/linux-wheel-settings"
+rm -f "$HOME/.local/share/applications/linux-wheel-settings.desktop"
+rm -f "$HOME/.local/share/applications/dev.linuxwheel.Settings.desktop"
+rm -f "$HOME/.local/share/icons/hicolor/scalable/apps/dev.linuxwheel.Settings.svg"
 
 echo "[4/4] Cleaning up runtime state..."
 rm -f "${XDG_RUNTIME_DIR:-/tmp}/linux-wheel.sock"

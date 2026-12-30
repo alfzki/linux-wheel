@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Linux Wheel Settings
+GenericName=Radial Wheel Configurator
+Comment=Configure radial wheel tools, custom names, custom icons, and per-app profiles
+Exec=linux-wheel-settings
+Icon=dev.linuxwheel.Settings
+StartupWMClass=dev.linuxwheel.Settings
+Terminal=false
+Categories=Settings;HardwareSettings;GTK;
+Keywords=wheel;dial;knob;radial;surface;dareu;

@@ -38,7 +38,9 @@ jobs:
         run: |
           node --check gnome-extension/linux-wheel@local/extension.js
           node --check gnome-extension/linux-wheel@local/wheelOverlay.js
+          node --check gnome-extension/linux-wheel@local/wheelRenderer.js
           node --check ui-preview/wheel-preview.js
+          node --check ui-settings/wheel-settings.js
 
       - name: Validate GNOME extension metadata.json
         run: |
