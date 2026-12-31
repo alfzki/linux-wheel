@@ -140,7 +140,7 @@ ccw_keys = ["LEFTCTRL", "LEFTSHIFT", "TAB"]
 click_keys = ["PLAYPAUSE"]
 
 # ==============================================================================
-# Optional: Per-Application Profiles (GNOME Extension / native Hyprland & Sway)
+# Optional: Per-Application Profiles (GNOME, KDE Plasma, Hyprland, Sway, X11)
 # ==============================================================================
 # `app_match` matches either the window WM_CLASS OR the active window/tab title
 # (so web apps like Figma inside Firefox/Chrome are detected automatically!).

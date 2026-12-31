@@ -6,6 +6,11 @@ use std::path::PathBuf;
 use std::sync::mpsc::Sender;
 use std::thread;
 use std::time::Duration;
+use x11rb::connection::Connection as X11Connection;
+use x11rb::protocol::xproto::{
+    Atom, AtomEnum, ChangeWindowAttributesAux, ConnectionExt as _, EventMask, Window,
+};
+use x11rb::protocol::Event as X11Event;
 
 const SWAY_IPC_MAGIC: &[u8; 6] = b"i3-ipc";
 const SWAY_IPC_SUBSCRIBE: u32 = 2;
@@ -33,7 +38,14 @@ pub fn spawn_if_supported(tx: Sender<IncomingUiMessage>) {
         return;
     }
 
-    // GNOME, KDE, or other DE: active-window updates come over linux-wheel.sock.
+    if non_empty_env("WAYLAND_DISPLAY").is_none() && non_empty_env("DISPLAY").is_some() {
+        eprintln!("[window-watcher] X11 session detected; watching _NET_ACTIVE_WINDOW");
+        thread::spawn(move || run_x11_watcher(tx));
+        return;
+    }
+
+    // GNOME Wayland / KDE Plasma Wayland: active-window updates arrive via
+    // GNOME Shell Extension (Unix socket) or KDE KWin Script (session D-Bus).
 }
 
 fn non_empty_env(key: &str) -> Option<String> {
@@ -227,6 +239,168 @@ pub fn parse_sway_window_event(raw: &str) -> Option<(String, String)> {
     Some((wm_class, title))
 }
 
+fn run_x11_watcher(tx: Sender<IncomingUiMessage>) {
+    loop {
+        if run_x11_watcher_once(&tx).is_err() {
+            thread::sleep(Duration::from_secs(2));
+        } else {
+            return;
+        }
+    }
+}
+
+fn run_x11_watcher_once(tx: &Sender<IncomingUiMessage>) -> Result<(), Box<dyn std::error::Error>> {
+    let (conn, screen_num) = x11rb::connect(None)?;
+    let root = conn.setup().roots[screen_num].root;
+
+    let net_active_window = intern_atom(&conn, b"_NET_ACTIVE_WINDOW")?;
+    let net_wm_name = intern_atom(&conn, b"_NET_WM_NAME")?;
+    let utf8_string = intern_atom(&conn, b"UTF8_STRING")?;
+    let wm_class_atom: Atom = AtomEnum::WM_CLASS.into();
+    let wm_name_atom: Atom = AtomEnum::WM_NAME.into();
+
+    conn.change_window_attributes(
+        root,
+        &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+    )?;
+    conn.flush()?;
+
+    let mut tracked_win: Option<Window> = None;
+    let mut last_sent: Option<(String, String)> = None;
+
+    let emit_current = |conn: &x11rb::rust_connection::RustConnection,
+                            tracked: &mut Option<Window>,
+                            last: &mut Option<(String, String)>|
+     -> bool {
+        let active = read_active_window(conn, root, net_active_window);
+        if active != *tracked {
+            if let Some(w) = active {
+                let _ = conn.change_window_attributes(
+                    w,
+                    &ChangeWindowAttributesAux::new().event_mask(EventMask::PROPERTY_CHANGE),
+                );
+                let _ = conn.flush();
+            }
+            *tracked = active;
+        }
+
+        let pair = match active {
+            Some(w) => {
+                let cls = read_window_wm_class(conn, w, wm_class_atom);
+                let ttl = read_window_title(conn, w, net_wm_name, utf8_string, wm_name_atom);
+                (cls, ttl)
+            }
+            None => (String::new(), String::new()),
+        };
+
+        if last.as_ref() != Some(&pair) {
+            *last = Some(pair.clone());
+            if tx
+                .send(IncomingUiMessage::ActiveApp {
+                    wm_class: pair.0,
+                    title: pair.1,
+                })
+                .is_err()
+            {
+                return false;
+            }
+        }
+        true
+    };
+
+    if !emit_current(&conn, &mut tracked_win, &mut last_sent) {
+        return Ok(());
+    }
+
+    loop {
+        let event = conn.wait_for_event()?;
+        if let X11Event::PropertyNotify(ev) = event {
+            let relevant_root = ev.window == root && ev.atom == net_active_window;
+            let relevant_win = Some(ev.window) == tracked_win
+                && (ev.atom == net_wm_name || ev.atom == wm_name_atom || ev.atom == wm_class_atom);
+            if (relevant_root || relevant_win)
+                && !emit_current(&conn, &mut tracked_win, &mut last_sent)
+            {
+                return Ok(());
+            }
+        }
+    }
+}
+
+fn intern_atom<C: X11Connection>(conn: &C, name: &[u8]) -> Result<Atom, Box<dyn std::error::Error>> {
+    let reply = conn.intern_atom(false, name)?.reply()?;
+    Ok(reply.atom)
+}
+
+fn read_active_window<C: X11Connection>(conn: &C, root: Window, atom: Atom) -> Option<Window> {
+    let reply = conn
+        .get_property(false, root, atom, AtomEnum::WINDOW, 0, 1)
+        .ok()?
+        .reply()
+        .ok()?;
+    let win = reply.value32()?.next()?;
+    if win == 0 {
+        None
+    } else {
+        Some(win)
+    }
+}
+
+fn read_window_wm_class<C: X11Connection>(conn: &C, win: Window, atom: Atom) -> String {
+    let Ok(cookie) = conn.get_property(false, win, atom, AtomEnum::STRING, 0, 256) else {
+        return String::new();
+    };
+    let Ok(reply) = cookie.reply() else {
+        return String::new();
+    };
+    parse_x11_wm_class(&reply.value)
+}
+
+fn read_window_title<C: X11Connection>(
+    conn: &C,
+    win: Window,
+    net_wm_name: Atom,
+    utf8_string: Atom,
+    wm_name_atom: Atom,
+) -> String {
+    if let Ok(cookie) = conn.get_property(false, win, net_wm_name, utf8_string, 0, 1024) {
+        if let Ok(reply) = cookie.reply() {
+            let decoded = decode_x11_title(&reply.value);
+            if !decoded.is_empty() {
+                return decoded;
+            }
+        }
+    }
+    if let Ok(cookie) = conn.get_property(false, win, wm_name_atom, AtomEnum::ANY, 0, 1024) {
+        if let Ok(reply) = cookie.reply() {
+            return decode_x11_title(&reply.value);
+        }
+    }
+    String::new()
+}
+
+/// Parses X11 `WM_CLASS` property (`instance\0class\0`), preferring the class name
+/// (matching GNOME Shell's `win.get_wm_class()`) with fallback to instance name.
+pub fn parse_x11_wm_class(raw: &[u8]) -> String {
+    let parts: Vec<String> = raw
+        .split(|&b| b == 0)
+        .map(|s| String::from_utf8_lossy(s).trim().to_string())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if parts.len() >= 2 {
+        parts[1].clone()
+    } else {
+        parts.into_iter().next().unwrap_or_default()
+    }
+}
+
+pub fn decode_x11_title(raw: &[u8]) -> String {
+    String::from_utf8_lossy(raw)
+        .trim_end_matches('\0')
+        .trim()
+        .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -324,5 +498,17 @@ mod tests {
         let (msg_type, decoded) = read_sway_ipc_frame(&mut cursor).unwrap();
         assert_eq!(msg_type, SWAY_IPC_SUBSCRIBE);
         assert_eq!(decoded, payload);
+    }
+
+    #[test]
+    fn x11_wm_class_and_title_parsing() {
+        assert_eq!(parse_x11_wm_class(b"Navigator\0firefox\0"), "firefox");
+        assert_eq!(parse_x11_wm_class(b"code\0Code\0"), "Code");
+        assert_eq!(parse_x11_wm_class(b"blender\0"), "blender");
+        assert_eq!(parse_x11_wm_class(b"\0\0"), "");
+        assert_eq!(
+            decode_x11_title("UI Kit – Figma — Firefox\0".as_bytes()),
+            "UI Kit – Figma — Firefox"
+        );
     }
 }

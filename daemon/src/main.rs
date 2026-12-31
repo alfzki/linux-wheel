@@ -1,5 +1,6 @@
 mod actions;
 mod config;
+mod dbus_bridge;
 mod device;
 mod ipc;
 mod state;
@@ -166,6 +167,7 @@ fn main() {
     );
 
     window_watcher::spawn_if_supported(ipc_server.incoming_sender());
+    dbus_bridge::spawn_if_available(ipc_server.incoming_sender());
 
     let mut waiting_logged = false;
 
