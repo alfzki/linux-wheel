@@ -75,12 +75,14 @@ else
 fi
 echo ""
 
-echo "[1/5] Building linux-wheel-daemon (release)..."
+echo "[1/5] Building linux-wheel-daemon and linux-wheel-overlay (release)..."
 cargo build --release --manifest-path "$ROOT_DIR/daemon/Cargo.toml"
+cargo build --release --manifest-path "$ROOT_DIR/overlay-wayland/Cargo.toml"
 
-echo "[2/5] Installing daemon, shared renderer, Settings app, desktop entry & icon..."
+echo "[2/5] Installing daemon, Wayland overlay, shared renderer, Settings app & icon..."
 mkdir -p "$BIN_DIR" "$DATA_DIR" "$APP_DIR" "$ICON_DIR"
 install -m 755 "$ROOT_DIR/daemon/target/release/linux-wheel-daemon" "$BIN_DIR/linux-wheel-daemon"
+install -m 755 "$ROOT_DIR/overlay-wayland/target/release/linux-wheel-overlay" "$BIN_DIR/linux-wheel-overlay"
 install -m 755 "$ROOT_DIR/ui-settings/wheel-settings.js" "$BIN_DIR/linux-wheel-settings"
 cp "$ROOT_DIR/shared/wheelRenderer.js" "$DATA_DIR/wheelRenderer.js"
 
@@ -121,11 +123,17 @@ else
   echo "[4/5] Skipping GNOME Shell Extension (detected desktop: $DESKTOP)."
 fi
 
-echo "[5/5] Installing systemd user service..."
+echo "[5/5] Installing systemd user services..."
 mkdir -p "$SERVICE_DIR"
 cp "$ROOT_DIR/systemd/linux-wheel.service" "$SERVICE_DIR/linux-wheel.service"
+cp "$ROOT_DIR/systemd/linux-wheel-overlay.service" "$SERVICE_DIR/linux-wheel-overlay.service"
 if command -v systemctl >/dev/null 2>&1; then
   systemctl --user daemon-reload 2>/dev/null || true
+fi
+
+HAS_GJS=false
+if command -v gjs >/dev/null 2>&1; then
+  HAS_GJS=true
 fi
 
 echo ""
@@ -133,11 +141,12 @@ if $IS_UPDATE; then
   if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet linux-wheel.service 2>/dev/null; then
     echo "Restarting running linux-wheel.service..."
     systemctl --user restart linux-wheel.service
-    echo "✓ Update complete! Daemon restarted and Settings app updated."
-  else
-    echo "✓ Update complete! Start the daemon with:"
-    echo "  systemctl --user enable --now linux-wheel.service"
   fi
+  if command -v systemctl >/dev/null 2>&1 && systemctl --user is-active --quiet linux-wheel-overlay.service 2>/dev/null; then
+    echo "Restarting running linux-wheel-overlay.service..."
+    systemctl --user restart linux-wheel-overlay.service
+  fi
+  echo "✓ Update complete!"
   if $INSTALL_GNOME_EXT; then
     if $EXT_CHANGED; then
       echo "Note: GNOME Shell Extension files were updated. Log out and log back in once to load the new overlay."
@@ -147,18 +156,25 @@ if $IS_UPDATE; then
   fi
 else
   echo "✓ Fresh installation complete! Next steps:"
-  echo "  1. Start the background daemon:"
-  echo "     systemctl --user enable --now linux-wheel.service"
-  echo "  2. Open the visual Settings app:"
-  echo "     Search 'Linux Wheel Settings' in your app launcher (or run: $BIN_DIR/linux-wheel-settings)"
-  echo "  3. Standalone GTK4 wheel preview (works on any desktop):"
-  echo "     gjs -m \"$ROOT_DIR/ui-preview/wheel-preview.js\""
   if $INSTALL_GNOME_EXT; then
-    echo "  4. Enable the native GNOME Shell Extension (zero focus stealing, works over fullscreen):"
+    echo "  1. Start the background daemon:"
+    echo "     systemctl --user enable --now linux-wheel.service"
+    echo "  2. Enable the native GNOME Shell Extension (zero focus stealing, works over fullscreen):"
     echo "     Log out and log back in once, then run:"
     echo "     gnome-extensions enable linux-wheel@local"
+    echo "  3. Open the visual Settings app:"
+    echo "     Search 'Linux Wheel Settings' in your app launcher (or run: $BIN_DIR/linux-wheel-settings)"
   else
-    echo "  4. Test without physical knob hardware using built-in simulation:"
+    echo "  1. Start the daemon & pure-Rust Wayland Layer Shell overlay (KDE, Hyprland, Sway, Niri, etc.):"
+    echo "     systemctl --user enable --now linux-wheel.service linux-wheel-overlay.service"
+    echo "  2. Test immediately without physical knob hardware:"
     echo "     linux-wheel-daemon --sim open && linux-wheel-daemon --sim next"
+    if $HAS_GJS; then
+      echo "  3. Open the visual Settings app:"
+      echo "     Search 'Linux Wheel Settings' in your app launcher (or run: $BIN_DIR/linux-wheel-settings)"
+    else
+      echo "  3. Edit settings directly at: $CONFIG_FILE"
+      echo "     (Optional: install gjs + gtk4 + libadwaita to use the visual linux-wheel-settings GUI)"
+    fi
   fi
 fi

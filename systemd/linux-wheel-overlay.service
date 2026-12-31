@@ -1,0 +1,13 @@
+[Unit]
+Description=Linux Wheel Pure-Rust Wayland Layer Shell Overlay
+After=graphical-session.target linux-wheel.service
+PartOf=graphical-session.target
+
+[Service]
+Type=simple
+ExecStart=%h/.local/bin/linux-wheel-overlay
+Restart=on-failure
+RestartSec=2
+
+[Install]
+WantedBy=graphical-session.target

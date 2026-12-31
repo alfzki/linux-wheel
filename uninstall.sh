@@ -1,11 +1,12 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-echo "[1/4] Stopping and disabling systemd user service..."
+echo "[1/4] Stopping and disabling systemd user services..."
 if command -v systemctl >/dev/null 2>&1; then
-  systemctl --user disable --now linux-wheel.service 2>/dev/null || true
+  systemctl --user disable --now linux-wheel-overlay.service linux-wheel.service 2>/dev/null || true
 fi
 rm -f "$HOME/.config/systemd/user/linux-wheel.service"
+rm -f "$HOME/.config/systemd/user/linux-wheel-overlay.service"
 if command -v systemctl >/dev/null 2>&1; then
   systemctl --user daemon-reload 2>/dev/null || true
 fi
@@ -18,8 +19,9 @@ if [[ -d "$HOME/.local/share/gnome-shell/extensions/linux-wheel@local" ]]; then
   rm -rf "$HOME/.local/share/gnome-shell/extensions/linux-wheel@local"
 fi
 
-echo "[3/4] Removing daemon, shared assets, Settings app, and desktop entry..."
+echo "[3/4] Removing daemon, overlay, shared assets, Settings app, and desktop entry..."
 rm -f "$HOME/.local/bin/linux-wheel-daemon"
+rm -f "$HOME/.local/bin/linux-wheel-overlay"
 rm -f "$HOME/.local/bin/linux-wheel-settings"
 rm -rf "$HOME/.local/share/linux-wheel"
 rm -f "$HOME/.local/share/applications/linux-wheel-settings.desktop"
