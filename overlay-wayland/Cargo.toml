@@ -1,0 +1,26 @@
+[package]
+name = "linux-wheel-overlay"
+version = "0.2.0"
+edition = "2021"
+license = "MIT"
+readme = "../README.md"
+description = "Pure-Rust Wayland Layer Shell radial wheel overlay for Linux Wheel (KDE, Hyprland, Sway, Niri, etc.)"
+keywords = ["linux", "wayland", "layer-shell", "radial-menu", "kde", "hyprland"]
+categories = ["gui", "os::linux-apis"]
+
+[dependencies]
+ab_glyph = "0.2"
+fontdb = "0.22"
+libc = "0.2"
+resvg = "0.45"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+smithay-client-toolkit = { version = "0.19", default-features = false }
+tiny-skia = "0.11"
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+
+[profile.release]
+opt-level = 3
+lto = true
+strip = true

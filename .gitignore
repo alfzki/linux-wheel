@@ -1,5 +1,6 @@
 # Rust build artifacts
 /daemon/target/
+/overlay-wayland/target/
 
 # Logs and temporary files
 *.log
