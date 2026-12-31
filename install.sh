@@ -7,18 +7,24 @@ DATA_DIR="$HOME/.local/share/linux-wheel"
 APP_DIR="$HOME/.local/share/applications"
 ICON_DIR="$HOME/.local/share/icons/hicolor/scalable/apps"
 EXT_DEST="$HOME/.local/share/gnome-shell/extensions/linux-wheel@local"
+KWIN_DEST="$HOME/.local/share/kwin/scripts/linux-wheel-watcher"
 SERVICE_DIR="$HOME/.config/systemd/user"
 CONFIG_FILE="$HOME/.config/linux-wheel/config.toml"
 
 FORCE_GNOME=""
+FORCE_KDE=""
 for arg in "$@"; do
   case "$arg" in
     --gnome) FORCE_GNOME="yes" ;;
     --no-gnome) FORCE_GNOME="no" ;;
+    --kde) FORCE_KDE="yes" ;;
+    --no-kde) FORCE_KDE="no" ;;
     -h|--help)
-      echo "Usage: ./install.sh [--gnome | --no-gnome]"
+      echo "Usage: ./install.sh [--gnome | --no-gnome] [--kde | --no-kde]"
       echo "  --gnome     Force installing the GNOME Shell Extension"
       echo "  --no-gnome  Skip installing the GNOME Shell Extension"
+      echo "  --kde       Force installing the KDE Plasma KWin active-window script"
+      echo "  --no-kde    Skip installing the KDE Plasma KWin active-window script"
       exit 0
       ;;
   esac
@@ -50,9 +56,18 @@ elif [[ "$DESKTOP" == "gnome" || -d "$EXT_DEST" ]]; then
   INSTALL_GNOME_EXT=true
 fi
 
+INSTALL_KDE_SCRIPT=false
+if [[ "$FORCE_KDE" == "yes" ]]; then
+  INSTALL_KDE_SCRIPT=true
+elif [[ "$FORCE_KDE" == "no" ]]; then
+  INSTALL_KDE_SCRIPT=false
+elif [[ "$DESKTOP" == "kde" || -d "$KWIN_DEST" ]]; then
+  INSTALL_KDE_SCRIPT=true
+fi
+
 # Detect fresh install vs update
 IS_UPDATE=false
-if [[ -x "$BIN_DIR/linux-wheel-daemon" || -f "$SERVICE_DIR/linux-wheel.service" || -d "$EXT_DEST" ]]; then
+if [[ -x "$BIN_DIR/linux-wheel-daemon" || -f "$SERVICE_DIR/linux-wheel.service" || -d "$EXT_DEST" || -d "$KWIN_DEST" ]]; then
   IS_UPDATE=true
 fi
 
@@ -119,8 +134,22 @@ if $INSTALL_GNOME_EXT; then
   if [[ "$OLD_EXT_HASH" != "$NEW_EXT_HASH" ]]; then
     EXT_CHANGED=true
   fi
-else
-  echo "[4/5] Skipping GNOME Shell Extension (detected desktop: $DESKTOP)."
+fi
+if $INSTALL_KDE_SCRIPT; then
+  echo "[4/5] Installing KDE Plasma KWin active-window script..."
+  mkdir -p "$KWIN_DEST/contents/code"
+  cp "$ROOT_DIR/kde-kwin/linux-wheel-watcher/metadata.json" "$KWIN_DEST/metadata.json"
+  cp "$ROOT_DIR/kde-kwin/linux-wheel-watcher/contents/code/main.js" "$KWIN_DEST/contents/code/main.js"
+  if command -v kwriteconfig6 >/dev/null 2>&1; then
+    kwriteconfig6 --file kwinrc --group Plugins --key linux-wheel-watcherEnabled true 2>/dev/null || true
+    qdbus6 org.kde.KWin /KWin reconfigure 2>/dev/null || true
+  elif command -v kwriteconfig5 >/dev/null 2>&1; then
+    kwriteconfig5 --file kwinrc --group Plugins --key linux-wheel-watcherEnabled true 2>/dev/null || true
+    qdbus org.kde.KWin /KWin reconfigure 2>/dev/null || true
+  fi
+fi
+if ! $INSTALL_GNOME_EXT && ! $INSTALL_KDE_SCRIPT; then
+  echo "[4/5] Skipping GNOME/KDE desktop plugin (detected desktop: $DESKTOP; built-in watcher active)."
 fi
 
 echo "[5/5] Installing systemd user services..."

@@ -1,0 +1,13 @@
+{
+    "KPackageStructure": "KWin/Script",
+    "KPlugin": {
+        "Id": "linux-wheel-watcher",
+        "Name": "Linux Wheel Active Window Watcher",
+        "Description": "Reports active window class and title to linux-wheel-daemon over session D-Bus for per-application wheel profiles",
+        "Version": "0.2.0",
+        "License": "MIT",
+        "EnabledByDefault": true
+    },
+    "X-Plasma-API": "javascript",
+    "X-Plasma-MainScript": "code/main.js"
+}

@@ -18,6 +18,16 @@ if [[ -d "$HOME/.local/share/gnome-shell/extensions/linux-wheel@local" ]]; then
   fi
   rm -rf "$HOME/.local/share/gnome-shell/extensions/linux-wheel@local"
 fi
+if [[ -d "$HOME/.local/share/kwin/scripts/linux-wheel-watcher" ]]; then
+  if command -v kwriteconfig6 >/dev/null 2>&1; then
+    kwriteconfig6 --file kwinrc --group Plugins --key linux-wheel-watcherEnabled false 2>/dev/null || true
+    qdbus6 org.kde.KWin /KWin reconfigure 2>/dev/null || true
+  elif command -v kwriteconfig5 >/dev/null 2>&1; then
+    kwriteconfig5 --file kwinrc --group Plugins --key linux-wheel-watcherEnabled false 2>/dev/null || true
+    qdbus org.kde.KWin /KWin reconfigure 2>/dev/null || true
+  fi
+  rm -rf "$HOME/.local/share/kwin/scripts/linux-wheel-watcher"
+fi
 
 echo "[3/4] Removing daemon, overlay, shared assets, Settings app, and desktop entry..."
 rm -f "$HOME/.local/bin/linux-wheel-daemon"
